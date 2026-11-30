@@ -1,1 +1,59 @@
 package main
+
+import (
+	"backend/internal/config"
+	"backend/internal/handler"
+	"backend/internal/repository"
+	"backend/internal/service"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/cors"
+	"github.com/resend/resend-go/v4"
+)
+
+func main() {
+	log.SetOutput(os.Stdout)
+
+	cfg, err := config.Load("config.yml")
+	if err != nil {
+		log.Fatalf("failed to load config: %v", err)
+	}
+
+	db, err := repository.Connect(cfg.DB)
+	if err != nil {
+		log.Fatalf("failed to connect to database: %v", err)
+	}
+
+	client := resend.NewClient(cfg.Resend.APIKey)
+
+	messageRepository := repository.NewMessageRepository(db)
+
+	messageService := service.NewMessageService(messageRepository, client)
+
+	messageHandler := handler.NewMessageHandler(messageService, client, cfg.Resend.WebhookSecret)
+	healthHandler := handler.NewHealthHandler()
+
+	router := chi.NewRouter()
+	router.Use(middleware.RequestID)
+	router.Use(middleware.Logger)
+	router.Use(middleware.Recoverer)
+	router.Use(cors.Handler(cors.Options{
+		AllowedOrigins: cfg.CORS.AllowedOrigins,
+		AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowedHeaders: []string{"Accept", "Authorization", "Content-Type"},
+		MaxAge:         300,
+	}))
+
+	messageHandler.RegisterRoutes(router)
+	healthHandler.RegisterRoutes(router)
+
+	log.Printf("Server started on port: %d", cfg.Server.Port)
+	if err := http.ListenAndServe(fmt.Sprintf(":%d", cfg.Server.Port), router); err != nil {
+		log.Fatalf("failed to start server: %v", err)
+	}
+}

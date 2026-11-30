@@ -10,6 +10,7 @@ type Configs struct {
 	Server ServerConfig   `yaml:"server"`
 	DB     DatabaseConfig `yaml:"database"`
 	CORS   CORSConfig     `yaml:"cors"`
+	Resend ResendConfig   `yaml:"resend"`
 }
 
 type ServerConfig struct {
@@ -29,6 +30,11 @@ type DatabaseConfig struct {
 
 type CORSConfig struct {
 	AllowedOrigins []string `yaml:"allowed_origins"`
+}
+
+type ResendConfig struct {
+	APIKey        string `yaml:"api_key" default:""`
+	WebhookSecret string `yaml:"webhook_secret" default:""`
 }
 
 func Load(path string) (Configs, error) {

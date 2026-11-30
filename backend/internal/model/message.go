@@ -3,6 +3,8 @@ package model
 import (
 	"time"
 	"uuid"
+
+	"github.com/lib/pq"
 )
 
 type MailboxType string
@@ -17,29 +19,30 @@ const (
 
 type Message struct {
 	// Server meta
-	ID          string `json:"id"`
-	UserID      uuid.UUID
-	ReceivedAt  time.Time
-	Seen        bool
-	MailboxType MailboxType
-	Label       string
+	ID          int64       `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
+	UserID      uuid.UUID   `gorm:"column:user_id;type:uuid" json:"user_id"`
+	ReceivedAt  time.Time   `gorm:"column:received_at" json:"received_at"`
+	Seen        bool        `gorm:"column:seen" json:"seen"`
+	MailboxType MailboxType `gorm:"column:mailbox_type" json:"mailbox_type"`
+	Label       string      `gorm:"column:label" json:"label"`
+	ResendID    string      `gorm:"column:resend_id" json:"resend_id"`
 
 	// Email content
-	From        string   `json:"from"`
-	To          []string `json:"to"`
-	Subject     string   `json:"subject"`
-	BCC         []string `json:"bcc"`
-	CC          []string `json:"cc"`
-	ReplyTo     string   `json:"reply_to"`
-	HtmlContent string   `json:"html_content"`
-	TextContent string   `json:"text_content"`
+	From        string         `gorm:"column:from_addr" json:"from"`
+	To          pq.StringArray `gorm:"column:to_addrs;type:text[]" json:"to"`
+	Subject     string         `gorm:"column:subject" json:"subject"`
+	BCC         pq.StringArray `gorm:"column:bcc_addrs;type:text[]" json:"bcc"`
+	CC          pq.StringArray `gorm:"column:cc_addrs;type:text[]" json:"cc"`
+	ReplyTo     string         `gorm:"column:reply_to" json:"reply_to"`
+	HTMLContent string         `gorm:"column:html_content" json:"html_content"`
+	TextContent string         `gorm:"column:text_content" json:"text_content"`
 }
 
 type MessageSummary struct {
-	ID         string `json:"id"`
-	ReceivedAt time.Time
-	Seen       bool
-	Label      string
-	From       string `json:"from"`
-	Subject    string `json:"subject"`
+	ID         int64     `gorm:"column:id" json:"id"`
+	ReceivedAt time.Time `gorm:"column:received_at" json:"received_at"`
+	Seen       bool      `gorm:"column:seen" json:"seen"`
+	Label      string    `gorm:"column:label" json:"label"`
+	From       string    `gorm:"column:from_addr" json:"from"`
+	Subject    string    `gorm:"column:subject" json:"subject"`
 }
