@@ -40,7 +40,7 @@ type MessageSendReq struct {
 }
 
 func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
-	principal, _ := auth.UserFromContext(ctx)
+	principal, _ := auth.PrincipalFromContext(ctx)
 	resp, err := s.client.Emails.SendWithContext(ctx, &resend.SendEmailRequest{
 		From:    principal.Username + "@arorms.cn",
 		To:      req.To,

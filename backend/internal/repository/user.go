@@ -26,6 +26,14 @@ func (r *UserRepository) Register(ctx context.Context, user model.User) error {
 	return nil
 }
 
+func (r *UserRepository) ExistsByUUID(ctx context.Context, uuid uuid.UUID) (bool, error) {
+	var cnt int64
+	err := r.db.WithContext(ctx).Model(&model.User{}).
+		Where("uuid = ?", uuid).
+		Count(&cnt).Error
+	return cnt > 0, err
+}
+
 func (r *UserRepository) UUIDByAddress(ctx context.Context, address string) (uuid.UUID, error) {
 	var ret uuid.UUID
 

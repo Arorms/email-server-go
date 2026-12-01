@@ -18,8 +18,13 @@ func NewUserService(repo *repository.UserRepository) *UserService {
 	}
 }
 
+type MeInfo struct {
+	auth.Principal
+	IsRegistered bool `json:"is_registered"`
+}
+
 func (s *UserService) Register(ctx context.Context) error {
-	principal, _ := auth.UserFromContext(ctx)
+	principal, _ := auth.PrincipalFromContext(ctx)
 
 	return s.repo.Register(ctx, model.User{
 		UUID:          principal.Subject,
@@ -29,4 +34,16 @@ func (s *UserService) Register(ctx context.Context) error {
 		RegisterEmail: principal.Email,
 		RegisteredAt:  time.Now(),
 	})
+}
+
+func (s *UserService) Me(ctx context.Context) (MeInfo, error) {
+	principal, _ := auth.PrincipalFromContext(ctx)
+	isRegistered, err := s.repo.ExistsByUUID(ctx, principal.Subject)
+	if err != nil {
+		return MeInfo{}, err
+	}
+	return MeInfo{
+		principal,
+		isRegistered,
+	}, nil
 }

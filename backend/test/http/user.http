@@ -1,0 +1,7 @@
+### Get me info (principal and is registered)
+GET {{base-url}}/api/me
+Authorization: Bearer {{access-token}}
+
+### Register system user
+POST {{base-url}}/api/register
+Authorization: Bearer {{access-token}}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"backend/internal/service"
+	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -19,9 +20,23 @@ func NewUserHandler(svc *service.UserService) *UserHandler {
 
 func (h *UserHandler) RegisterRoutes(r chi.Router) {
 	r.Post("/api/register", h.Register)
+	r.Get("/api/me", h.Me)
 }
 
 func (h *UserHandler) Register(w http.ResponseWriter, r *http.Request) {
-	h.svc.Register(r.Context())
+	err := h.svc.Register(r.Context())
+	if err != nil {
+		return
+	}
 	w.WriteHeader(http.StatusOK)
+}
+
+func (h *UserHandler) Me(w http.ResponseWriter, r *http.Request) {
+	info, err := h.svc.Me(r.Context())
+	if err != nil {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	json.NewEncoder(w).Encode(info)
 }

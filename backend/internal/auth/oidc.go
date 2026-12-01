@@ -7,10 +7,10 @@ import (
 )
 
 type oidcClaims struct {
-	Subject  string `json:"sub"`
-	Username string `json:"username"`
-	Email    string `json:"email"`
-	Name     string `json:"name"`
+	Subject           string `json:"sub"`
+	PreferredUsername string `json:"preferred_username"`
+	Email             string `json:"email"`
+	Name              string `json:"name"`
 }
 
 func NewVerifier(ctx context.Context, issuerURL, audience string) (*oidc.IDTokenVerifier, error) {

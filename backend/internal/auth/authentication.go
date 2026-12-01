@@ -22,9 +22,9 @@ func WithUser(ctx context.Context, principal *Principal) context.Context {
 	return context.WithValue(ctx, userContextKey{}, principal)
 }
 
-func UserFromContext(ctx context.Context) (Principal, bool) {
-	user, ok := ctx.Value(userContextKey{}).(Principal)
-	return user, ok
+func PrincipalFromContext(ctx context.Context) (Principal, bool) {
+	principal, ok := ctx.Value(userContextKey{}).(*Principal)
+	return *principal, ok
 }
 
 func Middleware(verifier *oidc.IDTokenVerifier) func(http.Handler) http.Handler {
@@ -56,7 +56,7 @@ func Middleware(verifier *oidc.IDTokenVerifier) func(http.Handler) http.Handler 
 
 			next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), &Principal{
 				Subject:  subject,
-				Username: claims.Username,
+				Username: claims.PreferredUsername,
 				Name:     claims.Name,
 				Email:    claims.Email,
 			})))

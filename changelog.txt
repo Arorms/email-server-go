@@ -1,4 +1,10 @@
-0.1.0
+0.2.0 initial frontend
+
+0.1.2 add get me api
+
+0.1.1 add oidc
+
+0.1.0 add receive and send methods
 
 1. add receive and send methods in MessageService
 2. add health check api
