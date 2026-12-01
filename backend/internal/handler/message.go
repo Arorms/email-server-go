@@ -28,10 +28,12 @@ func NewMessageHandler(svc *service.MessageService, client *resend.Client, webho
 }
 
 func (h *MessageHandler) RegisterRoutes(r chi.Router) {
-	r.Route("/api", func(r chi.Router) {
-		r.Post("/messages", h.Send)
-	})
+	r.Post("/api", h.Send)
 	r.Post("/webhooks/resend", h.ReceiveWebhook)
+}
+
+func (h *MessageHandler) List(w http.ResponseWriter, r *http.Request) {
+
 }
 
 func (h *MessageHandler) Send(w http.ResponseWriter, r *http.Request) {

@@ -20,7 +20,7 @@ const (
 type Message struct {
 	// Server meta
 	ID          int64       `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	UserID      uuid.UUID   `gorm:"column:user_id;type:uuid" json:"user_id"`
+	UserUUID    uuid.UUID   `gorm:"column:user_uuid;type:uuid" json:"user_uuid"`
 	ReceivedAt  time.Time   `gorm:"column:received_at" json:"received_at"`
 	Seen        bool        `gorm:"column:seen" json:"seen"`
 	MailboxType MailboxType `gorm:"column:mailbox_type" json:"mailbox_type"`
@@ -33,7 +33,7 @@ type Message struct {
 	Subject     string         `gorm:"column:subject" json:"subject"`
 	BCC         pq.StringArray `gorm:"column:bcc_addrs;type:text[]" json:"bcc"`
 	CC          pq.StringArray `gorm:"column:cc_addrs;type:text[]" json:"cc"`
-	ReplyTo     string         `gorm:"column:reply_to" json:"reply_to"`
+	ReplyTo     pq.StringArray `gorm:"column:reply_to_addrs;type:text[]" json:"reply_to"`
 	HTMLContent string         `gorm:"column:html_content" json:"html_content"`
 	TextContent string         `gorm:"column:text_content" json:"text_content"`
 }

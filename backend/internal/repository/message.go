@@ -3,14 +3,15 @@ package repository
 import (
 	"backend/internal/model"
 	"context"
+	"uuid"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-type IMessageRepository interface {
-	List()
-}
+//type IMessageRepository interface {
+//	List()
+//}
 
 type MessageRepository struct {
 	db *gorm.DB
@@ -32,10 +33,9 @@ func (r *MessageRepository) ExistsByResendID(ctx context.Context, resendID strin
 		Where("resend_id = ?", resendID).
 		Count(&count).Error
 	return count > 0, err
-
 }
 
-func (r *MessageRepository) List(ctx context.Context, page int, size int, mailboxType model.MailboxType) ([]model.MessageSummary, int64, error) {
+func (r *MessageRepository) List(ctx context.Context, page int, size int, userID uuid.UUID, mailboxType model.MailboxType) ([]model.MessageSummary, int64, error) {
 	query := r.db.WithContext(ctx).Model(&model.Message{}).Table("message")
 
 	var total int64
@@ -47,7 +47,8 @@ func (r *MessageRepository) List(ctx context.Context, page int, size int, mailbo
 
 	query.Select("id", "subject", "from_addr", "label", "received_at").
 		Order("received_at DESC").
-		Offset((page - 1) * size).
+		Offset((page-1)*size).
+		Where("user_id = ? AND mailbox_type = ?", userID, mailboxType).
 		Limit(size)
 
 	if err := query.Scan(&summaries).Error; err != nil {
@@ -55,4 +56,19 @@ func (r *MessageRepository) List(ctx context.Context, page int, size int, mailbo
 	}
 
 	return summaries, total, nil
+}
+
+//func (r *MessageRepository) Update(ctx context.Context, id int64, m *model.Message) error {
+//
+//}
+
+func (r *MessageRepository) Delete(ctx context.Context, id int64) error {
+	result := r.db.WithContext(ctx).Delete(&model.Message{}, id)
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	if result.Error != nil {
+		return result.Error
+	}
+	return nil
 }

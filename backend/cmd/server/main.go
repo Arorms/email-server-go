@@ -1,10 +1,12 @@
 package main
 
 import (
+	"backend/internal/auth"
 	"backend/internal/config"
 	"backend/internal/handler"
 	"backend/internal/repository"
 	"backend/internal/service"
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -30,18 +32,26 @@ func main() {
 	}
 
 	client := resend.NewClient(cfg.Resend.APIKey)
+	verifier, err := auth.NewVerifier(context.Background(), cfg.OIDC.Issuer, cfg.OIDC.Audience)
+	if err != nil {
+		log.Fatalf("failed to create verifier: %v", err)
+	}
 
-	messageRepository := repository.NewMessageRepository(db)
+	userRepo := repository.NewUserRepository(db)
+	messageRepo := repository.NewMessageRepository(db)
 
-	messageService := service.NewMessageService(messageRepository, client)
+	userSvc := service.NewUserService(userRepo)
+	messageSvc := service.NewMessageService(messageRepo, userRepo, client)
 
-	messageHandler := handler.NewMessageHandler(messageService, client, cfg.Resend.WebhookSecret)
+	messageHandler := handler.NewMessageHandler(messageSvc, client, cfg.Resend.WebhookSecret)
+	userHandler := handler.NewUserHandler(userSvc)
 	healthHandler := handler.NewHealthHandler()
 
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Logger)
 	router.Use(middleware.Recoverer)
+	router.Use(auth.Middleware(verifier))
 	router.Use(cors.Handler(cors.Options{
 		AllowedOrigins: cfg.CORS.AllowedOrigins,
 		AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
@@ -50,6 +60,7 @@ func main() {
 	}))
 
 	messageHandler.RegisterRoutes(router)
+	userHandler.RegisterRoutes(router)
 	healthHandler.RegisterRoutes(router)
 
 	log.Printf("Server started on port: %d", cfg.Server.Port)

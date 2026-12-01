@@ -1,24 +1,32 @@
 package service
 
 import (
+	"backend/internal/auth"
 	"backend/internal/model"
 	"backend/internal/repository"
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
-	"uuid"
 
 	"github.com/resend/resend-go/v4"
+	"gorm.io/gorm"
 )
 
 type MessageService struct {
-	repo   *repository.MessageRepository
-	client *resend.Client
+	messageRepo *repository.MessageRepository
+	userRepo    *repository.UserRepository
+	client      *resend.Client
 }
 
-func NewMessageService(repo *repository.MessageRepository, client *resend.Client) *MessageService {
-	return &MessageService{repo: repo, client: client}
+func NewMessageService(messageRepo *repository.MessageRepository, userRepo *repository.UserRepository, client *resend.Client) *MessageService {
+	return &MessageService{
+		messageRepo: messageRepo,
+		userRepo:    userRepo,
+		client:      client,
+	}
 }
 
 type MessageSendReq struct {
@@ -28,26 +36,27 @@ type MessageSendReq struct {
 	Subject string
 	Text    string
 	HTML    string
-	ReplyTo string
+	ReplyTo []string
 }
 
 func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
+	principal, _ := auth.UserFromContext(ctx)
 	resp, err := s.client.Emails.SendWithContext(ctx, &resend.SendEmailRequest{
-		From:    "no-reply@arorms.cn",
+		From:    principal.Username + "@arorms.cn",
 		To:      req.To,
 		Cc:      req.CC,
 		Bcc:     req.BCC,
 		Subject: req.Subject,
 		Text:    req.Text,
 		Html:    req.HTML,
-		ReplyTo: req.ReplyTo,
+		ReplyTo: strings.Join(req.ReplyTo, ", "),
 	})
 	if err != nil {
 		return err
 	}
 
-	err = s.repo.Create(ctx, &model.Message{
-		UserID:      uuid.MustParse("00000000-0000-0000-0000-000000000000"),
+	err = s.messageRepo.Create(ctx, &model.Message{
+		UserUUID:    principal.Subject,
 		ReceivedAt:  time.Now().UTC(),
 		MailboxType: model.MailboxTypeSent,
 		From:        "no-reply@arorms.cn",
@@ -71,13 +80,13 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 //}
 
 func (s *MessageService) HandleReceived(ctx context.Context, resendID string) error {
-	exists, err := s.repo.ExistsByResendID(ctx, resendID)
-	if err != nil {
-		return fmt.Errorf("failed to check if record exists: %w", err)
-	}
-	if exists {
-		return nil
-	}
+	//exists, err := s.repo.ExistsByResendID(ctx, resendID)
+	//if err != nil {
+	//	return fmt.Errorf("failed to check if record exists: %w", err)
+	//}
+	//if exists {
+	//	return nil
+	//}
 
 	email, err := s.client.Emails.Receiving.GetWithContext(ctx, resendID)
 	if err != nil {
@@ -89,18 +98,31 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 		receivedAt = t
 	}
 
-	return s.repo.Create(ctx, &model.Message{
-		UserID:      uuid.MustParse("00000000-0000-0000-0000-000000000000"),
-		ReceivedAt:  receivedAt,
-		MailboxType: model.MailboxTypeInbox,
-		From:        email.From,
-		To:          email.To,
-		CC:          email.Cc,
-		BCC:         email.Bcc,
-		Subject:     email.Subject,
-		TextContent: email.Text,
-		HTMLContent: email.Html,
-		ReplyTo:     strings.Join(email.ReplyTo, ", "),
-		ResendID:    resendID,
-	})
+	for _, addr := range email.To {
+		userUUID, err := s.userRepo.UUIDByAddress(ctx, addr)
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				log.Printf("skip non-exists user: %s", addr)
+				continue
+			}
+			return fmt.Errorf("failed to get user UUID by address: %w", err)
+		}
+		if err := s.messageRepo.Create(ctx, &model.Message{
+			UserUUID:    userUUID,
+			ReceivedAt:  receivedAt,
+			MailboxType: model.MailboxTypeInbox,
+			From:        email.From,
+			To:          email.To,
+			CC:          email.Cc,
+			BCC:         email.Bcc,
+			Subject:     email.Subject,
+			TextContent: email.Text,
+			HTMLContent: email.Html,
+			ReplyTo:     email.ReplyTo,
+			ResendID:    resendID,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

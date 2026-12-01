@@ -11,6 +11,7 @@ type Configs struct {
 	DB     DatabaseConfig `yaml:"database"`
 	CORS   CORSConfig     `yaml:"cors"`
 	Resend ResendConfig   `yaml:"resend"`
+	OIDC   OIDCConfig     `yaml:"oidc"`
 }
 
 type ServerConfig struct {
@@ -35,6 +36,11 @@ type CORSConfig struct {
 type ResendConfig struct {
 	APIKey        string `yaml:"api_key" default:""`
 	WebhookSecret string `yaml:"webhook_secret" default:""`
+}
+
+type OIDCConfig struct {
+	Issuer   string `yaml:"issuer" default:"https://auth.arorms.cn/realms/arorms"`
+	Audience string `yaml:"audience" default:"email-backend-go"`
 }
 
 func Load(path string) (Configs, error) {
