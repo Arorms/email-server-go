@@ -35,20 +35,16 @@ func (r *UserRepository) ExistsByUUID(ctx context.Context, uuid uuid.UUID) (bool
 }
 
 func (r *UserRepository) UUIDByAddress(ctx context.Context, address string) (uuid.UUID, error) {
-	var ret uuid.UUID
+	var user model.User
 
 	err := r.db.WithContext(ctx).
+		Model(&model.User{}).
 		Select("uuid").
 		Where("email = ?", address).
-		First(&ret).Error
-
-	//// Skip non-exists user
-	//if errors.Is(err, gorm.ErrRecordNotFound) {
-	//	return uuid.UUID{}, nil
-	//}
+		Take(&user).Error
 
 	if err != nil {
 		return uuid.UUID{}, err
 	}
-	return ret, nil
+	return user.UUID, nil
 }

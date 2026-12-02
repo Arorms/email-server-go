@@ -43,7 +43,8 @@ func main() {
 	userSvc := service.NewUserService(userRepo)
 	messageSvc := service.NewMessageService(messageRepo, userRepo, client)
 
-	messageHandler := handler.NewMessageHandler(messageSvc, client, cfg.Resend.WebhookSecret)
+	messageHandler := handler.NewMessageHandler(messageSvc)
+	resendHandler := handler.NewResendHandler(messageSvc, client, cfg.Resend.WebhookSecret)
 	userHandler := handler.NewUserHandler(userSvc)
 	healthHandler := handler.NewHealthHandler()
 
@@ -51,7 +52,6 @@ func main() {
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Logger)
 	router.Use(middleware.Recoverer)
-	router.Use(auth.Middleware(verifier))
 	router.Use(cors.Handler(cors.Options{
 		AllowedOrigins: cfg.CORS.AllowedOrigins,
 		AllowedMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
@@ -59,9 +59,16 @@ func main() {
 		MaxAge:         300,
 	}))
 
-	messageHandler.RegisterRoutes(router)
-	userHandler.RegisterRoutes(router)
+	// Public API
 	healthHandler.RegisterRoutes(router)
+	resendHandler.RegisterRoutes(router)
+
+	// Authorized API
+	router.Group(func(r chi.Router) {
+		r.Use(auth.Middleware(verifier))
+		messageHandler.RegisterRoutes(r)
+		userHandler.RegisterRoutes(r)
+	})
 
 	log.Printf("Server started on port: %d", cfg.Server.Port)
 	if err := http.ListenAndServe(fmt.Sprintf(":%d", cfg.Server.Port), router); err != nil {
