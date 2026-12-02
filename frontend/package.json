@@ -13,7 +13,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@arorms/core": "^0.1.1",
+    "@arorms/core": "^0.1.2",
     "@arorms/ui": "^0.1.2",
     "@tanstack/react-query": "^5.90.21",
     "axios": "^1.13.6",

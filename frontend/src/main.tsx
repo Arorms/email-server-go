@@ -8,11 +8,9 @@ import {
   apiClient,
   configureCore,
   createQueryClient,
-  unauthorizedEvent,
 } from '@arorms/core'
 import { ToastProvider } from '@arorms/ui'
 import { App } from './App'
-import { clearStoredSession, markAuthRejected } from './auth/session'
 import { languages, messages } from './i18n/messages'
 import { UiLabelsBridge } from './i18n/uiLabels'
 import './styles/index.css'
@@ -29,13 +27,6 @@ configureCore({
 
 // Bound requests so a hung backend surfaces as an error instead of an endless gate spinner.
 apiClient.defaults.timeout = 20_000
-
-// Registered before AuthProvider mounts its own listener. A refreshable token that the API keeps
-// rejecting must not survive into the reloaded `/login`, or the page bounces back to `/` forever.
-window.addEventListener(unauthorizedEvent(), () => {
-  markAuthRejected()
-  clearStoredSession()
-})
 
 const queryClient = createQueryClient()
 const root = document.getElementById('root')

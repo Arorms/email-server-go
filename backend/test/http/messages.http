@@ -1,0 +1,20 @@
+### Get inbox
+GET {{base-url}}/api/messages/inbox
+Authorization: Bearer {{access-token}}
+
+### Get detail message
+GET {{base-url}}/api/messages/detail/7
+Authorization: Bearer {{access-token}}
+
+### Send email
+POST {{base-url}}/api/messages
+Authorization: Bearer {{access-token}}
+Content-Type: application/json
+
+{
+  "to": ["1272369577@qq.com"],
+  "cc": ["holmesamzish86@outlook.com"],
+  "subject": "HTTP Client test",
+  "text": "Hello from JetBrains HTTP Client",
+  "html": "<p>Hello from JetBrains HTTP Client</p>"
+}

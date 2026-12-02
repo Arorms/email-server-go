@@ -19,8 +19,8 @@ func NewUserHandler(svc *service.UserService) *UserHandler {
 }
 
 func (h *UserHandler) RegisterRoutes(r chi.Router) {
-	r.Post("/api/register", h.Register)
-	r.Get("/api/me", h.Me)
+	r.Post("/api/auth/register", h.Register)
+	r.Get("/api/auth/me", h.Me)
 }
 
 func (h *UserHandler) Register(w http.ResponseWriter, r *http.Request) {

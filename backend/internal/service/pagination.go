@@ -1,4 +1,4 @@
-package model
+package service
 
 type PageRequest struct {
 	Page int `json:"page"`
@@ -8,8 +8,8 @@ type PageRequest struct {
 type PageResponse[T any] struct {
 	Content    []T   `json:"content"`
 	Total      int64 `json:"total"`
-	Limit      int   `json:"limit"`
-	Offset     int   `json:"offset"`
+	Size       int   `json:"size"`
+	Page       int   `json:"page"`
 	TotalPages int   `json:"totalPages"`
 	HasNext    bool  `json:"hasNext"`
 }

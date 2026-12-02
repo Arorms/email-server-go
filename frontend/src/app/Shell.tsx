@@ -1,5 +1,5 @@
 import { useAuth, userName, useT } from '@arorms/core'
-import { AppShell, LanguageSwitcher, SidebarUser, type NavGroup } from '@arorms/ui'
+import { AppShell, SidebarUser, type NavGroup } from '@arorms/ui'
 import { useMe } from '../hooks/useMe'
 import { MAILBOXES } from './mailboxes'
 
@@ -32,7 +32,8 @@ export function Shell() {
       userSlot={<SidebarUser name={displayName} detail={me?.email} />}
       onLogout={() => void logout()}
       showSettings
-      headerRight={<LanguageSwitcher />}
+      // The mail workspace is full-bleed: side panes own their scrolling, not the page.
+      contentClassName="max-w-none p-0 lg:p-0"
     />
   )
 }

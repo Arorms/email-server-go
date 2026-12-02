@@ -35,8 +35,8 @@ func (r *MessageRepository) ExistsByResendID(ctx context.Context, resendID strin
 	return count > 0, err
 }
 
-func (r *MessageRepository) List(ctx context.Context, page int, size int, userID uuid.UUID, mailboxType model.MailboxType) ([]model.MessageSummary, int64, error) {
-	query := r.db.WithContext(ctx).Model(&model.Message{}).Table("message")
+func (r *MessageRepository) List(ctx context.Context, page int, size int, userUUID uuid.UUID, mailboxType model.MailboxType) ([]model.MessageSummary, int64, error) {
+	query := r.db.WithContext(ctx).Model(&model.Message{}).Table("messages")
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -45,10 +45,10 @@ func (r *MessageRepository) List(ctx context.Context, page int, size int, userID
 
 	var summaries []model.MessageSummary
 
-	query.Select("id", "subject", "from_addr", "label", "received_at").
+	query.Select("id", "subject", "from_addr", "label", "received_at", "seen").
 		Order("received_at DESC").
 		Offset((page-1)*size).
-		Where("user_id = ? AND mailbox_type = ?", userID, mailboxType).
+		Where("user_uuid = ? AND mailbox_type = ?", userUUID, mailboxType).
 		Limit(size)
 
 	if err := query.Scan(&summaries).Error; err != nil {
@@ -58,9 +58,29 @@ func (r *MessageRepository) List(ctx context.Context, page int, size int, userID
 	return summaries, total, nil
 }
 
-//func (r *MessageRepository) Update(ctx context.Context, id int64, m *model.Message) error {
-//
-//}
+func (r *MessageRepository) GetByID(ctx context.Context, id int64, userUUID uuid.UUID) (*model.Message, error) {
+	var message model.Message
+	if err := r.db.WithContext(ctx).
+		Where("id = ? AND user_uuid = ?", id, userUUID).
+		First(&message).Error; err != nil {
+		return nil, err
+	}
+	return &message, nil
+}
+
+func (r *MessageRepository) MarkSeen(ctx context.Context, id int64, userUUID uuid.UUID) error {
+	result := r.db.WithContext(ctx).
+		Model(&model.Message{}).
+		Where("id = ? AND user_uuid = ?", id, userUUID).
+		Update("seen", true)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
 
 func (r *MessageRepository) Delete(ctx context.Context, id int64) error {
 	result := r.db.WithContext(ctx).Delete(&model.Message{}, id)

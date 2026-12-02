@@ -39,10 +39,59 @@ type MessageSendReq struct {
 	ReplyTo []string
 }
 
+func (s *MessageService) List(ctx context.Context, page int, size int, mailboxType model.MailboxType) (PageResponse[model.MessageSummary], error) {
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
+
+	principal, _ := auth.PrincipalFromContext(ctx)
+	summaries, total, err := s.messageRepo.List(ctx, page, size, principal.Subject, mailboxType)
+	if err != nil {
+		return PageResponse[model.MessageSummary]{}, err
+	}
+
+	totalPages := int((total + int64(size) - 1) / int64(size))
+
+	return PageResponse[model.MessageSummary]{
+		Content:    summaries,
+		Page:       page,
+		Size:       size,
+		Total:      total,
+		TotalPages: totalPages,
+		HasNext:    page < totalPages,
+	}, nil
+
+}
+
+func (s *MessageService) GetByID(ctx context.Context, id int64) (*model.Message, error) {
+	principal, _ := auth.PrincipalFromContext(ctx)
+	message, err := s.messageRepo.GetByID(ctx, id, principal.Subject)
+	if err != nil {
+		return nil, err
+	}
+	return message, nil
+}
+
+func (s *MessageService) MarkSeen(ctx context.Context, id int64) error {
+	principal, _ := auth.PrincipalFromContext(ctx)
+	err := s.messageRepo.MarkSeen(ctx, id, principal.Subject)
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 	principal, _ := auth.PrincipalFromContext(ctx)
+	fromAddr := principal.Username + "@arorms.cn"
 	resp, err := s.client.Emails.SendWithContext(ctx, &resend.SendEmailRequest{
-		From:    principal.Username + "@arorms.cn",
+		From:    fromAddr,
 		To:      req.To,
 		Cc:      req.CC,
 		Bcc:     req.BCC,
@@ -59,7 +108,7 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 		UserUUID:    principal.Subject,
 		ReceivedAt:  time.Now().UTC(),
 		MailboxType: model.MailboxTypeSent,
-		From:        "no-reply@arorms.cn",
+		From:        fromAddr,
 		To:          req.To,
 		CC:          req.CC,
 		BCC:         req.BCC,
