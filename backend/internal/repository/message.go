@@ -45,7 +45,7 @@ func (r *MessageRepository) List(ctx context.Context, page int, size int, userUU
 
 	var summaries []model.MessageSummary
 
-	query.Select("id", "subject", "from_addr", "label", "received_at", "seen").
+	query.Select("id", "subject", "from_addr", "array_to_string(to_addrs, ', ') AS to_addr", "label", "received_at", "seen").
 		Order("received_at DESC").
 		Offset((page-1)*size).
 		Where("user_uuid = ? AND mailbox_type = ?", userUUID, mailboxType).

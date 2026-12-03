@@ -1,3 +1,7 @@
+0.3.0 add email send component
+
+0.2.1 add mark seen api
+
 0.2.0 initial frontend
 
 0.1.2 add get me api

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatDateTime, initials, toMessage, useT } from '@arorms/core'
 import { Avatar, cn, ErrorState, IconButton, LoadingText } from '@arorms/ui'
@@ -36,6 +36,80 @@ function ReaderEmpty() {
       </p>
     </div>
   )
+}
+
+/*
+ * Message content is rendered directly into the page inside a shadow root: no iframe, no second
+ * document. The shadow tree is what keeps the sender's styles from leaking into the app (and
+ * Tailwind's preflight from leaking into the mail), and it starts from document defaults — white
+ * canvas, black text, UA body margins — the way a standalone HTML document would.
+ *
+ * TEMP: untrusted HTML is rendered without sanitization. Scripts inserted through innerHTML stay
+ * inert, but inline event handlers (e.g. <img onerror>) and nested iframes still run. Add
+ * DOMPurify before this serves real inboxes.
+ */
+function MessageContent({ html, text }: { html: string; text: string }) {
+  const hostRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+
+    // Plain text carries no sender styles at all, so the client owns its canvas: follow the app
+    // theme. HTML keeps the document default (white canvas, black text) so light-designed mail
+    // stays readable in dark mode.
+    const plain = !html.trim()
+
+    const shell = document.createElement('style')
+    shell.textContent = `
+      :host {
+        all: initial;
+        display: block;
+        background: ${plain ? 'var(--card)' : '#fff'};
+        color: ${plain ? 'var(--card-foreground)' : '#000'};
+        contain: content;
+        overflow-x: auto;
+        color-scheme: ${plain ? 'inherit' : 'light'};
+      }
+    `
+
+    const body = document.createElement('body')
+
+    if (!plain) {
+      const doc = new DOMParser().parseFromString(html, 'text/html')
+      for (const attr of Array.from(doc.body.attributes)) {
+        body.setAttribute(attr.name, attr.value)
+      }
+      body.innerHTML = doc.body.innerHTML
+      for (const link of body.querySelectorAll('a')) {
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+      }
+
+      // Keep the <style>/<link> elements from <head>; body styles alone would lose most messages.
+      const styles = Array.from(doc.head.querySelectorAll('style, link')).filter(
+        (node) =>
+          node.tagName === 'STYLE' ||
+          (node as HTMLLinkElement).relList.contains('stylesheet'),
+      )
+
+      // Shell last so a sender's own ":host" rules (which no real mail writes) cannot override
+      // the containment/background defaults at equal specificity.
+      root.replaceChildren(...styles.map((node) => document.importNode(node, true)), body, shell)
+      return
+    }
+
+    // text/plain is the simplest possible HTML document. UA defaults give serif at 16px with
+    // body margins; pre-wrap preserves the sender's line breaks.
+    body.style.whiteSpace = 'pre-wrap'
+    body.style.overflowWrap = 'anywhere'
+    body.textContent = text
+
+    root.replaceChildren(body, shell)
+  }, [html, text])
+
+  return <div ref={hostRef} />
 }
 
 export function MessageReader({
@@ -137,9 +211,11 @@ function MessageBody({
 
   if (!message) return null
 
+  const hasContent = Boolean(message.html_content.trim() || message.text_content.trim())
+
   return (
     <article className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div className="mx-auto w-full max-w-[920px] px-4 py-5 md:px-8 md:py-7">
+      <div className="w-full px-4 pb-4 pt-5 md:px-6 md:pb-5 md:pt-7">
         <h1 className="break-words text-[20px] font-semibold leading-snug text-foreground md:text-[22px]">
           {message.subject || t('mail.noSubject')}
         </h1>
@@ -163,26 +239,15 @@ function MessageBody({
             <MetaRow label={t('mail.date')}>{formatDateTime(message.received_at)}</MetaRow>
           </dl>
         </div>
-
-        <div className="mt-5 border-t border-border pt-5">
-          {message.html_content.trim() ? (
-            <iframe
-              key={message.id}
-              title={t('mail.htmlPreview')}
-              srcDoc={message.html_content}
-              sandbox=""
-              referrerPolicy="no-referrer"
-              className="h-[calc(100dvh_-_320px)] min-h-[320px] w-full rounded-xl border border-border bg-white"
-            />
-          ) : message.text_content.trim() ? (
-            <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-foreground">
-              {message.text_content}
-            </div>
-          ) : (
-            <p className="text-[13px] text-muted-foreground">{t('mail.noContent')}</p>
-          )}
-        </div>
       </div>
+
+      {hasContent ? (
+        <div className="w-full border-t border-border">
+          <MessageContent html={message.html_content} text={message.text_content} />
+        </div>
+      ) : (
+        <p className="px-4 pb-5 text-[13px] text-muted-foreground md:px-6">{t('mail.noContent')}</p>
+      )}
     </article>
   )
 }

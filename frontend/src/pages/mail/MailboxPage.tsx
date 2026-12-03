@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { formatListDate, toMessage, useLanguage, usePagedQuery, useT } from '@arorms/core'
 import {
@@ -12,8 +12,8 @@ import {
 } from '@arorms/ui'
 import { RefreshCw } from 'lucide-react'
 import { fetchMessagePage } from '../../api/messages'
+import { useCompose } from '../../app/compose'
 import type { MailboxDef } from '../../app/mailboxes'
-import { ComposeDialog } from './ComposeDialog'
 import { MessageReader } from './MessageReader'
 
 const MESSAGE_PARAM = 'message'
@@ -32,7 +32,7 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
   const t = useT()
   const { locale } = useLanguage()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [composeOpen, setComposeOpen] = useState(false)
+  const { openCompose, sentVersion } = useCompose()
   // Server truth lands in `seen`; this keeps the open row's dot from lingering until a reload.
   const [seenIds, setSeenIds] = useState<ReadonlySet<number>>(() => new Set())
 
@@ -80,8 +80,17 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
     pageSize: 20,
   })
 
-  // The summary has no recipient field; `from` is only meaningful for received mail.
-  const showSender = mailbox.id === 'inbox' || mailbox.id === 'archive' || mailbox.id === 'trash'
+  // The compose window lives above the pages; refresh this list when it sends a message. The ref
+  // guard keeps mount/StrictMode from triggering an extra fetch.
+  const handledSent = useRef(sentVersion)
+  useEffect(() => {
+    if (handledSent.current === sentVersion) return
+    handledSent.current = sentVersion
+    paged.reload()
+  }, [paged.reload, sentVersion])
+
+  const tracksUnread =
+    mailbox.id === 'inbox' || mailbox.id === 'archive' || mailbox.id === 'trash'
 
   return (
     <div className="flex h-[calc(100dvh_-_56px)] min-h-0 overflow-hidden">
@@ -112,7 +121,7 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
           <Button
             variant="primary"
             className="shrink-0 px-3 py-1.5 text-[12px]"
-            onClick={() => setComposeOpen(true)}
+            onClick={openCompose}
           >
             {t('compose.open')}
           </Button>
@@ -141,7 +150,13 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
             <ul className="divide-y divide-border">
               {paged.items.map((message) => {
                 const selected = selectedId === message.id
-                const unread = showSender && !message.seen && !seenIds.has(message.id)
+                const unread = tracksUnread && !message.seen && !seenIds.has(message.id)
+                // Subject is the primary line everywhere; the secondary line is the sender for
+                // received mail and the recipient for sent/drafts (until the list API exposes it).
+                const address =
+                  mailbox.id === 'sent' || mailbox.id === 'drafts'
+                    ? message.to || message.label
+                    : message.from || message.label
 
                 return (
                   <li key={message.id}>
@@ -166,9 +181,7 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
                               unread ? 'font-semibold' : 'font-medium',
                             )}
                           >
-                            {showSender
-                              ? message.from || t('common.unknown')
-                              : message.subject || t('mail.noSubject')}
+                            {message.subject || t('mail.noSubject')}
                             {unread ? <span className="sr-only"> {t('mail.unread')}</span> : null}
                           </span>
                           <time
@@ -178,13 +191,9 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
                             {formatListDate(message.received_at, locale)}
                           </time>
                         </span>
-                        {showSender ? (
+                        {address ? (
                           <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
-                            {message.subject || t('mail.noSubject')}
-                          </span>
-                        ) : message.label ? (
-                          <span className="mt-0.5 block truncate text-[12px] text-muted-foreground">
-                            {message.label}
+                            {address}
                           </span>
                         ) : null}
                       </span>
@@ -216,16 +225,6 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
         onBack={clearSelection}
         onSeen={handleSeen}
       />
-
-      {composeOpen ? (
-        <ComposeDialog
-          onClose={() => setComposeOpen(false)}
-          onSent={() => {
-            setComposeOpen(false)
-            paged.reload()
-          }}
-        />
-      ) : null}
     </div>
   )
 }

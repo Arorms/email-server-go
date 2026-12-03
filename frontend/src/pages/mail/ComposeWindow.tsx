@@ -1,0 +1,466 @@
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
+import { useMutation } from '@tanstack/react-query'
+import { toMessage, useT } from '@arorms/core'
+import { Button, cn, IconButton, Segmented, useToast } from '@arorms/ui'
+import { Mail, Maximize2, Minimize2, Minus, X } from 'lucide-react'
+import type { ComposeWindowState } from '../../app/compose'
+import { sendMessage } from '../../api/messages'
+import { markdownToEmail, markdownToHtml } from '../../lib/markdown'
+
+function parseAddresses(value: string): string[] {
+  return value
+    .split(/[,;\s]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+}
+
+function ComposeField({
+  label,
+  htmlFor,
+  trailing,
+  error,
+  errorId,
+  children,
+}: {
+  label: string
+  htmlFor: string
+  trailing?: ReactNode
+  error?: string | null
+  errorId?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="border-b border-border">
+      <div className="flex items-center gap-3 px-4 transition-colors focus-within:bg-muted/40">
+        <label htmlFor={htmlFor} className="w-12 shrink-0 text-[11px] text-muted-foreground">
+          {label}
+        </label>
+        <div className="min-w-0 flex-1">{children}</div>
+        {trailing}
+      </div>
+      {error ? (
+        <p id={errorId} role="alert" className="px-4 pb-2 text-[11px] text-danger">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+export function ComposeWindow({
+  windowState,
+  onWindowStateChange,
+  onClose,
+  onSent,
+}: {
+  windowState: ComposeWindowState
+  onWindowStateChange: (state: ComposeWindowState) => void
+  onClose: () => void
+  onSent: () => void
+}) {
+  const t = useT()
+  const { pushToast } = useToast()
+  const [to, setTo] = useState('')
+  const [cc, setCc] = useState('')
+  const [bcc, setBcc] = useState('')
+  const [subject, setSubject] = useState('')
+  const [body, setBody] = useState('')
+  const [toError, setToError] = useState<string | null>(null)
+  const [ccBccOpen, setCcBccOpen] = useState(false)
+  const [previewMode, setPreviewMode] = useState<'edit' | 'preview'>('edit')
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLButtonElement>(null)
+  const previousWindowState = useRef(windowState)
+  const previousPreviewMode = useRef(previewMode)
+  const toErrorId = useId()
+
+  const maximized = windowState === 'maximized'
+  const minimized = windowState === 'minimized'
+  const showCcBcc = maximized || ccBccOpen || cc.trim() !== '' || bcc.trim() !== ''
+  const minimizedLabel = subject.trim() || parseAddresses(to)[0] || t('compose.title')
+
+  const deferredBody = useDeferredValue(body)
+  // The preview and the sent payload share this exact HTML; raw HTML is dropped and URLs are
+  // allowlisted in the pipeline, so injecting it here is safe.
+  const previewHtml = useMemo(
+    () => (maximized ? markdownToHtml(deferredBody) : ''),
+    [maximized, deferredBody],
+  )
+
+  const mutation = useMutation({
+    mutationFn: sendMessage,
+    onSuccess: () => {
+      pushToast({ message: t('compose.success'), tone: 'success' })
+      onSent()
+    },
+    onError: (error) => {
+      pushToast({ message: toMessage(error), tone: 'danger' })
+    },
+  })
+  const sending = mutation.isPending
+
+  const submit = useCallback(() => {
+    if (sending) return
+
+    const toList = parseAddresses(to)
+    const ccList = parseAddresses(cc)
+    const bccList = parseAddresses(bcc)
+
+    if (toList.length === 0) {
+      setToError(t('compose.toRequired'))
+      return
+    }
+    const invalid = [...toList, ...ccList, ...bccList].find((address) => !address.includes('@'))
+    if (invalid) {
+      setToError(t('compose.invalidAddress', { address: invalid }))
+      return
+    }
+
+    setToError(null)
+    const { html, text } = markdownToEmail(body)
+    const payload = {
+      to: toList,
+      cc: ccList,
+      bcc: bccList,
+      subject: subject.trim(),
+      text,
+      ...(html ? { html } : {}),
+    }
+
+    // The backend rejects request bodies over 5 MiB. Catch it here so the draft is not lost.
+    if (new Blob([JSON.stringify(payload)]).size > 5_000_000) {
+      pushToast({ message: t('compose.tooLarge'), tone: 'danger' })
+      return
+    }
+
+    mutation.mutate(payload)
+  }, [bcc, body, cc, mutation, pushToast, sending, subject, t, to])
+
+  // Escape backs out one level without discarding; close is the only destructive action.
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || sending) return
+      if (maximized) {
+        onWindowStateChange('docked')
+        return
+      }
+      if (!minimized) onWindowStateChange('minimized')
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [maximized, minimized, onWindowStateChange, sending])
+
+  // Lock the page only while the compose is modal-like.
+  useEffect(() => {
+    if (!maximized) return
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [maximized])
+
+  useEffect(() => {
+    if (minimized) barRef.current?.focus()
+  }, [minimized])
+
+  useEffect(() => {
+    const previous = previousWindowState.current
+    previousWindowState.current = windowState
+    if (previous === 'minimized' && windowState !== 'minimized') {
+      panelRef.current?.focus()
+    }
+  }, [windowState])
+
+  useEffect(() => {
+    if (previousPreviewMode.current === 'preview' && previewMode === 'edit') {
+      textareaRef.current?.focus()
+    }
+    previousPreviewMode.current = previewMode
+  }, [previewMode])
+
+  // Simple focus loop while maximized; the docked window leaves the page interactive.
+  useEffect(() => {
+    if (!maximized) return
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Tab') return
+      const panel = panelRef.current
+      if (!panel) return
+      const focusables = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => !element.hasAttribute('disabled') && element.offsetParent !== null)
+      if (focusables.length === 0) return
+      const first = focusables[0]
+      const last = focusables[focusables.length - 1]
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [maximized])
+
+  const handlePanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+      event.preventDefault()
+      submit()
+    }
+  }
+
+  const panel = (
+    <>
+      <div
+        aria-hidden="true"
+        className={cn(
+          'fixed inset-0 z-40 bg-black/30 backdrop-blur-sm',
+          maximized ? 'block' : 'hidden',
+        )}
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) onWindowStateChange('docked')
+        }}
+      />
+
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal={maximized || undefined}
+        aria-hidden={minimized || undefined}
+        aria-label={t('compose.title')}
+        tabIndex={-1}
+        className={cn(
+          'fixed z-50 flex flex-col overflow-hidden border-border bg-card text-foreground shadow-xl dark:shadow-none',
+          'animate-[fadeIn_120ms_ease-out] motion-reduce:animate-none',
+          maximized
+            ? 'inset-0 h-[100dvh] w-full rounded-none border-0 md:inset-auto md:left-1/2 md:top-1/2 md:h-[min(860px,calc(100dvh-4rem))] md:w-[min(1120px,calc(100vw-4rem))] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:border'
+            : 'bottom-0 left-0 right-0 h-[85dvh] w-full rounded-t-2xl border-t md:left-auto md:right-6 md:h-[min(620px,calc(100dvh-88px))] md:w-[560px] md:rounded-t-2xl md:border md:border-b-0',
+          minimized && 'invisible pointer-events-none',
+        )}
+        onKeyDown={handlePanelKeyDown}
+      >
+        <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border pl-4 pr-2">
+          <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
+            {t('compose.title')}
+          </h2>
+          <IconButton
+            aria-label={t('compose.minimize')}
+            title={t('compose.minimize')}
+            disabled={sending}
+            onClick={() => onWindowStateChange('minimized')}
+          >
+            <Minus size={16} />
+          </IconButton>
+          <IconButton
+            aria-label={maximized ? t('compose.restore') : t('compose.maximize')}
+            title={maximized ? t('compose.restore') : t('compose.maximize')}
+            disabled={sending}
+            onClick={() => onWindowStateChange(maximized ? 'docked' : 'maximized')}
+          >
+            {maximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </IconButton>
+          <IconButton
+            aria-label={t('common.close')}
+            title={t('common.close')}
+            disabled={sending}
+            onClick={onClose}
+          >
+            <X size={16} />
+          </IconButton>
+        </header>
+
+        <div className="shrink-0">
+          <ComposeField
+            label={t('compose.to')}
+            htmlFor="compose-to"
+            error={toError}
+            errorId={toErrorId}
+            trailing={
+              maximized ? null : (
+                <button
+                  type="button"
+                  className="shrink-0 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                  onClick={() => setCcBccOpen(true)}
+                >
+                  {t('compose.showCcBcc')}
+                </button>
+              )
+            }
+          >
+            <input
+              id="compose-to"
+              value={to}
+              autoFocus
+              placeholder={t('compose.addressesPlaceholder')}
+              aria-invalid={Boolean(toError)}
+              aria-describedby={toError ? toErrorId : undefined}
+              className="w-full bg-transparent py-2.5 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+              onChange={(event) => {
+                setTo(event.target.value)
+                if (toError) setToError(null)
+              }}
+            />
+          </ComposeField>
+
+          {showCcBcc ? (
+            <ComposeField label={t('compose.cc')} htmlFor="compose-cc">
+              <input
+                id="compose-cc"
+                value={cc}
+                placeholder={t('compose.addressesPlaceholder')}
+                className="w-full bg-transparent py-2.5 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+                onChange={(event) => {
+                  setCc(event.target.value)
+                  if (toError) setToError(null)
+                }}
+              />
+            </ComposeField>
+          ) : null}
+
+          {showCcBcc ? (
+            <ComposeField label={t('compose.bcc')} htmlFor="compose-bcc">
+              <input
+                id="compose-bcc"
+                value={bcc}
+                placeholder={t('compose.addressesPlaceholder')}
+                className="w-full bg-transparent py-2.5 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+                onChange={(event) => {
+                  setBcc(event.target.value)
+                  if (toError) setToError(null)
+                }}
+              />
+            </ComposeField>
+          ) : null}
+
+          <ComposeField label={t('compose.subject')} htmlFor="compose-subject">
+            <input
+              id="compose-subject"
+              value={subject}
+              placeholder={t('compose.subjectPlaceholder')}
+              className="w-full bg-transparent py-2.5 text-[13px] text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+              onChange={(event) => setSubject(event.target.value)}
+            />
+          </ComposeField>
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col">
+          {maximized ? (
+            <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 lg:hidden">
+              <Segmented
+                size="sm"
+                ariaLabel={t('compose.body')}
+                value={previewMode}
+                onChange={setPreviewMode}
+                options={[
+                  { value: 'edit', label: t('compose.edit') },
+                  { value: 'preview', label: t('compose.preview') },
+                ]}
+              />
+            </div>
+          ) : null}
+
+          <div className="flex min-h-0 flex-1">
+            <div
+              className={cn(
+                'flex min-h-0 min-w-0 flex-1 flex-col',
+                maximized && previewMode === 'preview' && 'hidden lg:flex',
+              )}
+            >
+              <textarea
+                ref={textareaRef}
+                value={body}
+                aria-label={t('compose.body')}
+                placeholder={t('compose.bodyPlaceholder')}
+                className="min-h-0 w-full flex-1 resize-none overflow-y-auto overscroll-contain bg-card px-4 py-3 font-mono text-[13px] leading-relaxed text-foreground placeholder:text-muted-foreground/70 focus:outline-none"
+                onChange={(event) => setBody(event.target.value)}
+              />
+            </div>
+
+            {maximized ? (
+              <div
+                className={cn(
+                  'min-h-0 min-w-0 flex-1 flex-col border-border bg-white lg:border-l',
+                  previewMode === 'preview' ? 'flex' : 'hidden lg:flex',
+                )}
+              >
+                <div className="hidden h-9 shrink-0 items-center border-b border-border px-4 text-[11px] font-medium text-[#6e6e73] lg:flex">
+                  {t('compose.preview')}
+                </div>
+                <div
+                  role="region"
+                  aria-label={t('compose.previewRegion')}
+                  className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 [color-scheme:light]"
+                >
+                  {previewHtml ? (
+                    <div dangerouslySetInnerHTML={{ __html: previewHtml }} />
+                  ) : (
+                    <p className="text-[13px] text-[#86868b]">{t('compose.previewEmpty')}</p>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <footer className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <Button
+            variant="primary"
+            className="shrink-0 px-5"
+            loading={sending}
+            loadingText={t('compose.sending')}
+            onClick={submit}
+          >
+            {t('compose.send')}
+          </Button>
+          <div className="min-w-0 flex-1" />
+          <span className="hidden shrink-0 text-[10px] text-muted-foreground sm:inline">
+            {t('compose.markdownHint')}
+          </span>
+        </footer>
+      </div>
+
+      {minimized ? (
+        <div className="fixed bottom-0 left-0 right-0 z-50 flex h-12 items-center border-t border-border bg-card pr-1 shadow-xl dark:shadow-none md:left-auto md:right-6 md:w-[320px] md:rounded-t-xl md:border md:border-b-0">
+          <button
+            ref={barRef}
+            type="button"
+            onClick={() => onWindowStateChange('docked')}
+            aria-label={t('compose.restore')}
+            className="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left"
+          >
+            <Mail size={15} className="shrink-0 text-muted-foreground" />
+            <span className="truncate text-[12px] font-medium text-foreground">
+              {minimizedLabel}
+            </span>
+          </button>
+          <IconButton
+            aria-label={t('common.close')}
+            title={t('common.close')}
+            disabled={sending}
+            onClick={onClose}
+          >
+            <X size={15} />
+          </IconButton>
+        </div>
+      ) : null}
+    </>
+  )
+
+  return createPortal(panel, document.body)
+}

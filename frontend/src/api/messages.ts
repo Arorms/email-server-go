@@ -10,6 +10,8 @@ export interface MessageSummary {
   seen: boolean
   label: string
   from: string
+  /** Not exposed by the list endpoint yet; reserved for Sent/Drafts display. */
+  to?: string | null
   subject: string
 }
 
@@ -47,6 +49,7 @@ export interface SendMessageInput {
   bcc: string[]
   subject: string
   text: string
+  html?: string
 }
 
 /**

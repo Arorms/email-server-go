@@ -44,5 +44,6 @@ type MessageSummary struct {
 	Seen       bool      `gorm:"column:seen" json:"seen"`
 	Label      string    `gorm:"column:label" json:"label"`
 	From       string    `gorm:"column:from_addr" json:"from"`
+	To         string    `gorm:"column:to_addr" json:"to"`
 	Subject    string    `gorm:"column:subject" json:"subject"`
 }
