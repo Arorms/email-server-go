@@ -4,8 +4,6 @@ workflow:
 
 variables:
   GO_BIN:     "/usr/local/go/bin"
-  GOMODCACHE: "$CI_PROJECT_DIR/.cache/gomod"
-  GOCACHE:    "$CI_PROJECT_DIR/.cache/go-build"
 
 before_script:
   - export PATH="$GO_BIN:$PATH"
@@ -13,7 +11,7 @@ before_script:
 cache:
   key:
     files: [frontend/pnpm-lock.yaml]
-  paths: [.cache/gomod, .cache/go-build, .pnpm-store]
+  paths: [.pnpm-store]
 
 build-deploy:
   stage: deploy
