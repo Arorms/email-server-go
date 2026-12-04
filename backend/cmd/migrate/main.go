@@ -17,15 +17,11 @@ import (
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 )
 
-const (
-	defaultConfigPath = "config.yml"
-	noSteps           = -1
-)
-
 type options struct {
 	direction   string
 	steps       int
 	showVersion bool
+	configPath  string
 }
 
 func main() {
@@ -36,17 +32,15 @@ func main() {
 	}
 }
 
-// run exists so deferred cleanup executes before process exit: log.Fatal and
-// os.Exit skip deferred calls.
 func run() error {
 	opts, err := parseFlags()
 	if err != nil {
 		return err
 	}
 
-	cfg, err := config.Load(defaultConfigPath)
+	cfg, err := config.Load(opts.configPath)
 	if err != nil {
-		return fmt.Errorf("load config %s: %w", defaultConfigPath, err)
+		return fmt.Errorf("load config %s: %w", opts.configPath, err)
 	}
 
 	src, err := iofs.New(migrations.FS, ".")
@@ -77,11 +71,10 @@ func run() error {
 func parseFlags() (options, error) {
 	var opts options
 
-	// The standard flag package accepts both -flag and --flag, so -d and
-	// --direction are both valid.
+	flag.StringVar(&opts.configPath, "c", "config.yml", "config file path")
 	flag.StringVar(&opts.direction, "d", "up", "migration direction: up or down")
 	flag.StringVar(&opts.direction, "direction", "up", "migration direction: up or down")
-	flag.IntVar(&opts.steps, "steps", noSteps, "number of migrations to run (up: default all; down: default 1)")
+	flag.IntVar(&opts.steps, "steps", -1, "number of migrations to run (up: default all; down: default 1)")
 	flag.BoolVar(&opts.showVersion, "v", false, "print current database migration version")
 	flag.BoolVar(&opts.showVersion, "version", false, "print current database migration version")
 	flag.Parse()
@@ -92,7 +85,7 @@ func parseFlags() (options, error) {
 	if opts.direction != "up" && opts.direction != "down" {
 		return options{}, fmt.Errorf("invalid direction %q: must be up or down", opts.direction)
 	}
-	if opts.steps < noSteps {
+	if opts.steps < -1 {
 		return options{}, fmt.Errorf("invalid --steps %d: must be >= 0", opts.steps)
 	}
 
@@ -122,7 +115,7 @@ func applyMigrations(m *migrate.Migrate, opts options) error {
 
 	switch opts.direction {
 	case "up":
-		if opts.steps == noSteps {
+		if opts.steps == -1 {
 			err, what = m.Up(), "up (all pending)"
 		} else {
 			err, what = m.Steps(opts.steps), fmt.Sprintf("up %d step(s)", opts.steps)
@@ -130,7 +123,7 @@ func applyMigrations(m *migrate.Migrate, opts options) error {
 	case "down":
 		// Negative n means down. Never call m.Down(): it unwinds everything.
 		n := 1
-		if opts.steps != noSteps {
+		if opts.steps != -1 {
 			n = opts.steps
 		}
 		err, what = m.Steps(-n), fmt.Sprintf("down %d step(s)", n)

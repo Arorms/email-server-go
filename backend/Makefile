@@ -1,12 +1,12 @@
-GO ?= go
+CONFIG ?= config.yml
 
-.PHONY: build-api buid-mcp migrate-up
+.PHONY: build migrate
 
 # build compiles the HTTP server.
 build:
 	@mkdir -p bin
 	go build -o bin/server ./cmd/server
 
-# migrate-up runs the migration CLI directly.
+# migrate runs the migration CLI directly.
 migrate:
-	$(GO) run ./cmd/migrate -direction up
+	go run ./cmd/migrate -c $(CONFIG) -direction up

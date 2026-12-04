@@ -1,0 +1,34 @@
+workflow:
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+
+variables:
+  GOMODCACHE: "$CI_PROJECT_DIR/.cache/gomod"
+  GOCACHE:    "$CI_PROJECT_DIR/.cache/go-build"
+
+cache:
+  key:
+    files: [frontend/pnpm-lock.yaml]
+  paths: [.cache/gomod, .cache/go-build, .pnpm-store]
+
+build-deploy:
+  stage: deploy
+  tags: [deploy]
+  script:
+    # Compile
+    - cd backend
+    - make migrate CONFIG=/opt/arorms/email/config.yml
+    - make build
+    - sudo systemctl stop email-go.service
+    - sudo cp bin/server /opt/arorms/email/
+    - sudo cp etc/email-go.service /etc/systemd/system/email-go.service
+    - sudo systemctl daemon-reload
+    - sudo systemctl start email-go.service
+    - cd ..
+
+    - cd frontend && pnpm install --frozen-lockfile --store-dir .pnpm-store && pnpm build
+    - sudo rsync -az --delete dist/ /var/www/arorms/email/
+    - cd ..
+    - sudo cp etc/email-nginx.conf /etc/nginx/sites-available/email.conf
+    - sudo ln -sfn /etc/nginx/sites-available/email.conf /etc/nginx/sites-enabled/email.conf
+    - sudo systemctl reload nginx

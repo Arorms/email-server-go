@@ -1,0 +1,17 @@
+[Unit]
+Description=Email Server Backend Service
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=mail
+Group=mail
+ExecStart=/opt/arorms/email/server -c /opt/arorms/email/config.yml
+
+SuccessExitStatus=143
+
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,3 +1,5 @@
+0.3.3 add ci script
+
 0.3.2 add email dark mode
 
 1. add Outlook-style forced dark mode for received HTML email

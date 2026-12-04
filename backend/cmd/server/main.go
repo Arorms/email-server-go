@@ -7,6 +7,7 @@ import (
 	"backend/internal/repository"
 	"backend/internal/service"
 	"context"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -21,7 +22,10 @@ import (
 func main() {
 	log.SetOutput(os.Stdout)
 
-	cfg, err := config.Load("config.yml")
+	configPath := flag.String("c", "config.yml", "path to config file")
+	flag.Parse()
+
+	cfg, err := config.Load(*configPath)
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
 	}
