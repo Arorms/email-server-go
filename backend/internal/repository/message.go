@@ -70,6 +70,8 @@ func (r *MessageRepository) GetByID(ctx context.Context, id int64, userUUID uuid
 	return &message, nil
 }
 
+// TODO(api): add SetSeen(ctx, id, userUUID, seen bool) so read state is two-way. Keep this
+// method for the existing route or replace it once the handler accepts a body.
 func (r *MessageRepository) MarkSeen(ctx context.Context, id int64, userUUID uuid.UUID) error {
 	result := r.db.WithContext(ctx).
 		Model(&model.Message{}).
@@ -84,6 +86,9 @@ func (r *MessageRepository) MarkSeen(ctx context.Context, id int64, userUUID uui
 	return nil
 }
 
+// TODO(api): scope delete by user_uuid before exposing it over HTTP; the primary key alone would
+// let any authenticated user remove another user's row. Also check result.Error before
+// RowsAffected so a database failure is not reported as not-found.
 func (r *MessageRepository) Delete(ctx context.Context, id int64) error {
 	result := r.db.WithContext(ctx).Delete(&model.Message{}, id)
 	if result.RowsAffected == 0 {
@@ -94,3 +99,10 @@ func (r *MessageRepository) Delete(ctx context.Context, id int64) error {
 	}
 	return nil
 }
+
+// TODO(api): add the queries behind the missing handlers:
+//   - SetSeen / UnreadCounts for two-way read state and sidebar badges
+//   - UpdateMailbox (or Trash/Restore/Archive/Move) for moving rows between mailbox types
+//   - SetStarred / SetLabel if the GUI exposes star and folders
+//   - Search for subject/from/body search
+//   - a draft upsert that does not call Resend

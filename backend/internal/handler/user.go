@@ -23,6 +23,8 @@ func (h *UserHandler) RegisterRoutes(r chi.Router) {
 	r.Get("/api/auth/me", h.Me)
 }
 
+// TODO(api): return proper statuses and a JSON error body: 409 when the user is already
+// registered or the username/email is taken, 400 for an invalid principal, 500 otherwise.
 func (h *UserHandler) Register(w http.ResponseWriter, r *http.Request) {
 	err := h.svc.Register(r.Context())
 	if err != nil {

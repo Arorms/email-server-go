@@ -36,6 +36,10 @@ type Message struct {
 	ReplyTo     pq.StringArray `gorm:"column:reply_to_addrs;type:text[]" json:"reply_to"`
 	HTMLContent string         `gorm:"column:html_content" json:"html_content"`
 	TextContent string         `gorm:"column:text_content" json:"text_content"`
+
+	// TODO(api): add attachment metadata (or a separate Attachment model/table), reply-threading
+	// fields (in_reply_to, references), and a starred flag if the GUI exposes stars. The client
+	// needs these to render attachments, group conversations and show a starred view.
 }
 
 type MessageSummary struct {

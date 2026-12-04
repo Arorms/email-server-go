@@ -29,6 +29,8 @@ func NewMessageService(messageRepo *repository.MessageRepository, userRepo *repo
 	}
 }
 
+// TODO(api): add snake_case json tags. encoding/json matches field names case-insensitively, so
+// "to" and "html" decode, but "reply_to" does not populate ReplyTo.
 type MessageSendReq struct {
 	To      []string
 	CC      []string
@@ -87,8 +89,11 @@ func (s *MessageService) MarkSeen(ctx context.Context, id int64) error {
 	return nil
 }
 
+// TODO(api): return the persisted message ID (and Resend ID) so the handler can return it to the
+// client, and store In-Reply-To/References from the request for reply threading.
 func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 	principal, _ := auth.PrincipalFromContext(ctx)
+	// TODO(config): read the mail domain from config instead of hard-coding it.
 	fromAddr := principal.Username + "@arorms.cn"
 	resp, err := s.client.Emails.SendWithContext(ctx, &resend.SendEmailRequest{
 		From:    fromAddr,
@@ -124,6 +129,8 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 	return nil
 }
 
+// TODO(api): implement draft persistence: create and update DRAFT rows without calling Resend,
+// and add the matching handler routes. The drafts mailbox stays empty until this exists.
 //func (s *MessageService) SaveDraft(req *MessageSendReq) error {
 //
 //}
@@ -135,6 +142,8 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 		return fmt.Errorf("failed to get email: %w", err)
 	}
 
+	// TODO(api): persist attachments and raw MIME/thread headers (In-Reply-To, References) here.
+	// The Message model has no attachment or threading fields yet.
 	receivedAt := time.Now().UTC()
 	if t, err := time.Parse(time.RFC3339, email.CreatedAt); err == nil {
 		receivedAt = t

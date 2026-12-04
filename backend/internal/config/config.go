@@ -6,6 +6,8 @@ import (
 	"github.com/jinzhu/configor"
 )
 
+// TODO(config): add a mail domain setting (e.g. Server.MailDomain) instead of hard-coding
+// "@arorms.cn" in the message service.
 type Configs struct {
 	Server ServerConfig   `yaml:"server"`
 	DB     DatabaseConfig `yaml:"database"`

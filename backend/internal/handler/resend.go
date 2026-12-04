@@ -61,6 +61,8 @@ func (h *ResendHandler) ReceiveWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// TODO(api): handle delivery lifecycle events (delivered, bounced, complained, ...) instead of
+	// acknowledging and dropping them; the GUI may want a failed-delivery state on sent mail.
 	if e.Type != resend.EventEmailReceived {
 		w.WriteHeader(http.StatusOK)
 		return

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { formatDateTime, initials, toMessage, useT } from '@arorms/core'
+import { formatDateTime, initials, toMessage, useT, useTheme } from '@arorms/core'
 import { Avatar, cn, ErrorState, IconButton, LoadingText } from '@arorms/ui'
+import DOMPurify from 'dompurify'
 import { ArrowLeft, MailOpen } from 'lucide-react'
 import {
   fetchMessageDetail,
@@ -10,6 +11,13 @@ import {
   type MessageDetail,
 } from '../../api/messages'
 import type { MailboxId } from '../../app/mailboxes'
+import { useSystemDark } from '../../hooks/useSystemDark'
+import {
+  buildOverrideStylesheet,
+  detectSenderColorScheme,
+  resolveDarkModePolicy,
+  transformDocumentForDarkMode,
+} from '../../lib/email-dark-mode'
 
 function MetaRow({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -44,40 +52,92 @@ function ReaderEmpty() {
  * Tailwind's preflight from leaking into the mail), and it starts from document defaults — white
  * canvas, black text, UA body margins — the way a standalone HTML document would.
  *
- * TEMP: untrusted HTML is rendered without sanitization. Scripts inserted through innerHTML stay
- * inert, but inline event handlers (e.g. <img onerror>) and nested iframes still run. Add
- * DOMPurify before this serves real inboxes.
+ * Untrusted HTML is sanitized with DOMPurify before insertion. When the app theme is dark, the
+ * parsed document is also passed through the Outlook-style color remap in email-dark-mode.ts,
+ * unless the sender declared light-only support.
  */
+const SANITIZE_OPTIONS = {
+  WHOLE_DOCUMENT: true,
+  FORBID_TAGS: [
+    'script',
+    'iframe',
+    'object',
+    'embed',
+    'form',
+    'input',
+    'button',
+    'textarea',
+    'select',
+    'meta',
+    'base',
+  ],
+  FORBID_ATTR: ['ping', 'srcdoc', 'formaction'],
+  ALLOW_DATA_ATTR: false,
+  ADD_TAGS: ['style', 'link', 'font', 'center'],
+  ADD_ATTR: [
+    'style',
+    'target',
+    'bgcolor',
+    'color',
+    'text',
+    'link',
+    'vlink',
+    'alink',
+    'bordercolor',
+    'background',
+  ],
+}
+
+function hostStyle(plain: boolean, dark: boolean): string {
+  return `
+    :host {
+      all: initial;
+      display: block;
+      background: ${plain || dark ? 'var(--card)' : '#fff'};
+      color: ${plain || dark ? 'var(--card-foreground)' : '#000'};
+      contain: content;
+      overflow-x: auto;
+      color-scheme: ${plain ? 'inherit' : dark ? 'dark' : 'light'};
+    }
+  `
+}
+
 function MessageContent({ html, text }: { html: string; text: string }) {
   const hostRef = useRef<HTMLDivElement>(null)
+  const { resolved } = useTheme()
+  const systemDark = useSystemDark()
 
   useLayoutEffect(() => {
     const host = hostRef.current
     if (!host) return
     const root = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
 
-    // Plain text carries no sender styles at all, so the client owns its canvas: follow the app
-    // theme. HTML keeps the document default (white canvas, black text) so light-designed mail
-    // stays readable in dark mode.
     const plain = !html.trim()
-
-    const shell = document.createElement('style')
-    shell.textContent = `
-      :host {
-        all: initial;
-        display: block;
-        background: ${plain ? 'var(--card)' : '#fff'};
-        color: ${plain ? 'var(--card-foreground)' : '#000'};
-        contain: content;
-        overflow-x: auto;
-        color-scheme: ${plain ? 'inherit' : 'light'};
-      }
-    `
-
     const body = document.createElement('body')
+    const shell = document.createElement('style')
 
     if (!plain) {
-      const doc = new DOMParser().parseFromString(html, 'text/html')
+      // Detect the sender's scheme on the raw document: the sanitizer removes <meta>, including
+      // <meta name="color-scheme">.
+      const rawDoc = new DOMParser().parseFromString(html, 'text/html')
+      const senderScheme = detectSenderColorScheme(rawDoc)
+      const clean = DOMPurify.sanitize(html, SANITIZE_OPTIONS)
+      const doc = new DOMParser().parseFromString(clean, 'text/html')
+      const policy = resolveDarkModePolicy({
+        appTheme: resolved,
+        systemPrefersDark: systemDark,
+        senderScheme,
+      })
+      const darkShell = policy !== 'preserve-light'
+      const generated: Node[] = []
+
+      if (policy === 'force-dark') {
+        const report = transformDocumentForDarkMode(doc)
+        const override = document.createElement('style')
+        override.textContent = buildOverrideStylesheet(report)
+        generated.push(override)
+      }
+
       for (const attr of Array.from(doc.body.attributes)) {
         body.setAttribute(attr.name, attr.value)
       }
@@ -94,20 +154,28 @@ function MessageContent({ html, text }: { html: string; text: string }) {
           (node as HTMLLinkElement).relList.contains('stylesheet'),
       )
 
-      // Shell last so a sender's own ":host" rules (which no real mail writes) cannot override
-      // the containment/background defaults at equal specificity.
-      root.replaceChildren(...styles.map((node) => document.importNode(node, true)), body, shell)
+      shell.textContent = hostStyle(false, darkShell)
+
+      // Sender styles first, then our override sheet, then the body. Shell last so a sender's own
+      // ":host" rules (which no real mail writes) cannot override the defaults.
+      root.replaceChildren(
+        ...styles.map((node) => document.importNode(node, true)),
+        ...generated,
+        body,
+        shell,
+      )
       return
     }
 
     // text/plain is the simplest possible HTML document. UA defaults give serif at 16px with
     // body margins; pre-wrap preserves the sender's line breaks.
+    shell.textContent = hostStyle(true, false)
     body.style.whiteSpace = 'pre-wrap'
     body.style.overflowWrap = 'anywhere'
     body.textContent = text
 
     root.replaceChildren(body, shell)
-  }, [html, text])
+  }, [html, text, resolved, systemDark])
 
   return <div ref={hostRef} />
 }

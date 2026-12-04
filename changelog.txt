@@ -1,3 +1,11 @@
+0.3.2 add email dark mode
+
+1. add Outlook-style forced dark mode for received HTML email
+2. respect sender color-scheme declarations (light-only opt-out, sender dark support)
+3. sanitize email HTML with DOMPurify before rendering (fixes stored XSS)
+4. apply dark mode to sent Markdown mail automatically; compose preview stays light
+5. add dompurify dependency
+
 0.3.1 fix several bugs
 
 1. fix messages count conditions
