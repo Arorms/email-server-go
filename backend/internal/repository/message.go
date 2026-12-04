@@ -36,22 +36,24 @@ func (r *MessageRepository) ExistsByResendID(ctx context.Context, resendID strin
 }
 
 func (r *MessageRepository) List(ctx context.Context, page int, size int, userUUID uuid.UUID, mailboxType model.MailboxType) ([]model.MessageSummary, int64, error) {
-	query := r.db.WithContext(ctx).Model(&model.Message{}).Table("messages")
+	query := r.db.WithContext(ctx).
+		Model(&model.Message{}).
+		Table("messages").
+		Where("user_uuid = ? AND mailbox_type = ?", userUUID, mailboxType)
 
+	// Get total number
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 
+	// Get data
 	var summaries []model.MessageSummary
-
-	query.Select("id", "subject", "from_addr", "array_to_string(to_addrs, ', ') AS to_addr", "label", "received_at", "seen").
+	if err := query.Select("id", "subject", "from_addr", "array_to_string(to_addrs, ', ') AS to_addr", "label", "received_at", "seen").
 		Order("received_at DESC").
-		Offset((page-1)*size).
-		Where("user_uuid = ? AND mailbox_type = ?", userUUID, mailboxType).
-		Limit(size)
-
-	if err := query.Scan(&summaries).Error; err != nil {
+		Offset((page - 1) * size).
+		Limit(size).
+		Scan(&summaries).Error; err != nil {
 		return nil, 0, err
 	}
 

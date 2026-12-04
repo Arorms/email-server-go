@@ -26,6 +26,7 @@ func (h *UserHandler) RegisterRoutes(r chi.Router) {
 func (h *UserHandler) Register(w http.ResponseWriter, r *http.Request) {
 	err := h.svc.Register(r.Context())
 	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
@@ -34,6 +35,7 @@ func (h *UserHandler) Register(w http.ResponseWriter, r *http.Request) {
 func (h *UserHandler) Me(w http.ResponseWriter, r *http.Request) {
 	info, err := h.svc.Me(r.Context())
 	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

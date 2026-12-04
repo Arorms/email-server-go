@@ -129,13 +129,6 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 //}
 
 func (s *MessageService) HandleReceived(ctx context.Context, resendID string) error {
-	//exists, err := s.repo.ExistsByResendID(ctx, resendID)
-	//if err != nil {
-	//	return fmt.Errorf("failed to check if record exists: %w", err)
-	//}
-	//if exists {
-	//	return nil
-	//}
 
 	email, err := s.client.Emails.Receiving.GetWithContext(ctx, resendID)
 	if err != nil {
@@ -147,7 +140,29 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 		receivedAt = t
 	}
 
-	for _, addr := range email.To {
+	totalRecipients := len(email.To) + len(email.Cc) + len(email.Bcc)
+	if totalRecipients == 0 {
+		return nil
+	}
+
+	seen := make(map[string]struct{}, totalRecipients)
+	bccSet := make(map[string]struct{}, len(email.Bcc))
+	for _, addr := range email.Bcc {
+		bccSet[addr] = struct{}{}
+	}
+
+	recipients := make([]string, 0, totalRecipients)
+	for _, list := range [][]string{email.To, email.Cc, email.Bcc} {
+		for _, addr := range list {
+			if _, ok := seen[addr]; ok {
+				continue
+			}
+			seen[addr] = struct{}{}
+			recipients = append(recipients, addr)
+		}
+	}
+
+	for _, addr := range recipients {
 		userUUID, err := s.userRepo.UUIDByAddress(ctx, addr)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -156,6 +171,12 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 			}
 			return fmt.Errorf("failed to get user UUID by address: %w", err)
 		}
+
+		var bcc []string
+		if _, isBCC := bccSet[addr]; isBCC {
+			bcc = []string{addr}
+		}
+
 		if err := s.messageRepo.Create(ctx, &model.Message{
 			UserUUID:    userUUID,
 			ReceivedAt:  receivedAt,
@@ -163,7 +184,7 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 			From:        email.From,
 			To:          email.To,
 			CC:          email.Cc,
-			BCC:         email.Bcc,
+			BCC:         bcc,
 			Subject:     email.Subject,
 			TextContent: email.Text,
 			HTMLContent: email.Html,

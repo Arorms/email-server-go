@@ -1,3 +1,10 @@
+0.3.1 fix several bugs
+
+1. fix messages count conditions
+2. add bcc and cc addr parse
+3. add PATCH method for CORS
+4. add errors handler for register and me api
+
 0.3.0 add email send component
 
 0.2.1 add mark seen api
