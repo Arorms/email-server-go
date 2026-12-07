@@ -5,6 +5,7 @@ import (
 	"backend/internal/service"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -127,7 +128,15 @@ func (h *MessageHandler) Send(w http.ResponseWriter, r *http.Request) {
 
 	err := h.svc.Send(r.Context(), req)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			http.Error(w, "Attachment not found", http.StatusNotFound)
+		case errors.Is(err, service.ErrTooManyAttachments), errors.Is(err, service.ErrAttachmentsTooLarge):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		default:
+			log.Println("send:", err)
+			http.Error(w, "send failed", http.StatusInternalServerError)
+		}
 		return
 	}
 

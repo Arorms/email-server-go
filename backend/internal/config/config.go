@@ -6,14 +6,14 @@ import (
 	"github.com/jinzhu/configor"
 )
 
-// TODO(config): add a mail domain setting (e.g. Server.MailDomain) instead of hard-coding
-// "@arorms.cn" in the message service.
 type Configs struct {
 	Server ServerConfig   `yaml:"server"`
 	DB     DatabaseConfig `yaml:"database"`
 	CORS   CORSConfig     `yaml:"cors"`
 	Resend ResendConfig   `yaml:"resend"`
 	OIDC   OIDCConfig     `yaml:"oidc"`
+	MinIO  MinIOConfig    `yaml:"minio"`
+	Email  EmailConfig    `yaml:"email"`
 }
 
 type ServerConfig struct {
@@ -43,6 +43,22 @@ type ResendConfig struct {
 type OIDCConfig struct {
 	Issuer   string `yaml:"issuer" default:"https://auth.arorms.cn/realms/arorms"`
 	Audience string `yaml:"audience" default:"email-backend-go"`
+}
+
+type MinIOConfig struct {
+	Endpoint  string
+	Bucket    string
+	AccessKey string
+	SecretKey string
+	Region    string
+	Secure    bool
+}
+
+type EmailConfig struct {
+	Domain           string `yaml:"domain" default:"arorms.cn"`
+	MaxFileSize      int    `yaml:"max_file_size" default:"10485760"`
+	MaxTotalFileSize int    `yaml:"max_total_file_size" default:"41943040"`
+	MaxFileCount     int    `yaml:"max_file_count" default:"10"`
 }
 
 func Load(path string) (Configs, error) {

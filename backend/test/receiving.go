@@ -6,6 +6,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+
+	"github.com/resend/resend-go/v4"
 )
 
 const (

@@ -1,9 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { formatDateTime, initials, toMessage, useT, useTheme } from '@arorms/core'
-import { Avatar, cn, ErrorState, IconButton, LoadingText } from '@arorms/ui'
+import { formatDateTime, formatFileSize, initials, toMessage, useT, useTheme } from '@arorms/core'
+import { Avatar, cn, ErrorState, IconButton, LoadingText, useToast } from '@arorms/ui'
 import DOMPurify from 'dompurify'
-import { ArrowLeft, MailOpen } from 'lucide-react'
+import { ArrowLeft, MailOpen, Paperclip } from 'lucide-react'
+import { downloadAttachment, type Attachment } from '../../api/attachments'
 import {
   fetchMessageDetail,
   markMessageSeen,
@@ -180,6 +181,34 @@ function MessageContent({ html, text }: { html: string; text: string }) {
   return <div ref={hostRef} />
 }
 
+/** One attachment in the reader: the whole pill downloads the file. */
+function AttachmentChip({
+  attachment,
+  busy,
+  onDownload,
+}: {
+  attachment: Attachment
+  busy: boolean
+  onDownload: () => void
+}) {
+  const t = useT()
+  return (
+    <button
+      type="button"
+      aria-label={t('mail.attachmentDownload', { filename: attachment.filename })}
+      disabled={busy}
+      onClick={onDownload}
+      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[12px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <Paperclip size={13} className="shrink-0" />
+      <span className="truncate">{attachment.filename}</span>
+      <span className="shrink-0 text-[11px] text-muted-foreground/70">
+        {formatFileSize(attachment.size_bytes)}
+      </span>
+    </button>
+  )
+}
+
 export function MessageReader({
   id,
   mailboxId,
@@ -237,8 +266,26 @@ function MessageBody({
   onSeen?: (id: number) => void
 }) {
   const t = useT()
+  const { pushToast } = useToast()
   const queryClient = useQueryClient()
   const markedRef = useRef<Set<number>>(new Set())
+  const [downloadingIds, setDownloadingIds] = useState<ReadonlySet<number>>(() => new Set())
+
+  const handleDownload = async (attachment: Attachment) => {
+    setDownloadingIds((ids) => new Set(ids).add(attachment.id))
+    try {
+      await downloadAttachment(attachment)
+    } catch {
+      // Error bodies arrive as blobs with responseType 'blob', so the generic message is useless.
+      pushToast({ message: t('mail.downloadFailed'), tone: 'danger' })
+    } finally {
+      setDownloadingIds((ids) => {
+        const next = new Set(ids)
+        next.delete(attachment.id)
+        return next
+      })
+    }
+  }
   const query = useQuery({
     queryKey: messageDetailKey(id),
     queryFn: () => fetchMessageDetail(id),
@@ -301,12 +348,29 @@ function MessageBody({
             {addresses(message.bcc) ? (
               <MetaRow label={t('mail.bcc')}>{addresses(message.bcc)}</MetaRow>
             ) : null}
-            {addresses(message.reply_to) ? (
-              <MetaRow label={t('mail.replyTo')}>{addresses(message.reply_to)}</MetaRow>
+            {message.reply_to ? (
+              <MetaRow label={t('mail.replyTo')}>{message.reply_to}</MetaRow>
             ) : null}
             <MetaRow label={t('mail.date')}>{formatDateTime(message.received_at)}</MetaRow>
           </dl>
         </div>
+
+        {message.attachments && message.attachments.length > 0 ? (
+          <div
+            role="group"
+            aria-label={t('mail.attachments')}
+            className="mt-3 flex flex-wrap gap-2"
+          >
+            {message.attachments.map((attachment) => (
+              <AttachmentChip
+                key={attachment.id}
+                attachment={attachment}
+                busy={downloadingIds.has(attachment.id)}
+                onDownload={() => void handleDownload(attachment)}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {hasContent ? (

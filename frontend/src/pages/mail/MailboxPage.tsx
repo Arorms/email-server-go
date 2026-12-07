@@ -152,7 +152,7 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
                 const selected = selectedId === message.id
                 const unread = tracksUnread && !message.seen && !seenIds.has(message.id)
                 // Subject is the primary line everywhere; the secondary line is the sender for
-                // received mail and the recipient for sent/drafts (until the list API exposes it).
+                // received mail and the recipient for sent/drafts.
                 const address =
                   mailbox.id === 'sent' || mailbox.id === 'drafts'
                     ? message.to || message.label

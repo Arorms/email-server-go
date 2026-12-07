@@ -1,4 +1,5 @@
 import { apiClient, type PageResponse } from '@arorms/core'
+import type { Attachment } from './attachments'
 
 /** Mailbox segment used by `GET /api/messages/{type}` (note: singular `draft`). */
 export type MailboxApiType = 'inbox' | 'draft' | 'sent' | 'trash' | 'archive'
@@ -10,8 +11,7 @@ export interface MessageSummary {
   seen: boolean
   label: string
   from: string
-  /** Not exposed by the list endpoint yet; reserved for Sent/Drafts display. */
-  to?: string | null
+  to: string
   subject: string
 }
 
@@ -38,9 +38,11 @@ export interface MessageDetail {
   subject: string
   bcc: string[] | null
   cc: string[] | null
-  reply_to: string[] | null
+  /** Plain string since the backend migration; receiving joins resend's []string into it. */
+  reply_to: string
   html_content: string
   text_content: string
+  attachments: Attachment[] | null
 }
 
 export interface SendMessageInput {
@@ -50,14 +52,12 @@ export interface SendMessageInput {
   subject: string
   text: string
   html?: string
+  /** Uploaded via POST /api/attachments first; the backend caps count and total size. */
+  attachment_ids?: number[]
 }
 
 /**
  * One page of a mailbox. `page` is 0-based for `usePagedQuery`; the backend is 1-based.
- *
- * The backend currently counts `total` before applying the user/mailbox filter, so its `total`,
- * `totalPages` and `hasNext` are unreliable. Derive the end of the list from the page size until
- * that is fixed.
  */
 export async function fetchMessagePage(
   type: MailboxApiType,
@@ -70,7 +70,7 @@ export async function fetchMessagePage(
   const content = data.content ?? []
   return {
     content,
-    last: content.length < size,
+    last: !data.hasNext,
     size: data.size ?? size,
   }
 }

@@ -1,0 +1,2 @@
+attachment e2e test file
+sha256 of this content is stored in the attachments row and must match the downloaded bytes.

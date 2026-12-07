@@ -11,10 +11,15 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation } from '@tanstack/react-query'
-import { toMessage, useT } from '@arorms/core'
+import { formatFileSize, toMessage, useT } from '@arorms/core'
 import { Button, cn, IconButton, Segmented, useToast } from '@arorms/ui'
-import { Mail, Maximize2, Minimize2, Minus, X } from 'lucide-react'
+import { Mail, Maximize2, Minimize2, Minus, Paperclip, X } from 'lucide-react'
 import type { ComposeWindowState } from '../../app/compose'
+import {
+  deleteAttachment,
+  uploadAttachment,
+  type Attachment,
+} from '../../api/attachments'
 import { sendMessage } from '../../api/messages'
 import { markdownToEmail, markdownToHtml } from '../../lib/markdown'
 
@@ -24,6 +29,11 @@ function parseAddresses(value: string): string[] {
     .map((part) => part.trim())
     .filter(Boolean)
 }
+
+// Mirror of the backend's `email.max_file_count` / `email.max_file_size` (config.yml), checked at
+// pick time so nothing is uploaded that send would refuse.
+const MAX_ATTACHMENT_COUNT = 10
+const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
 
 function ComposeField({
   label,
@@ -76,10 +86,13 @@ export function ComposeWindow({
   const [bcc, setBcc] = useState('')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [uploadingCount, setUploadingCount] = useState(0)
   const [toError, setToError] = useState<string | null>(null)
   const [ccBccOpen, setCcBccOpen] = useState(false)
   const [previewMode, setPreviewMode] = useState<'edit' | 'preview'>('edit')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<HTMLButtonElement>(null)
   const previousWindowState = useRef(windowState)
@@ -111,8 +124,79 @@ export function ComposeWindow({
   })
   const sending = mutation.isPending
 
+  // Files upload to MinIO the moment they are picked; the send request only carries their ids.
+  const handleFiles = useCallback(
+    async (files: FileList | null) => {
+      if (!files || files.length === 0) return
+      const picked = Array.from(files)
+      const room = Math.max(MAX_ATTACHMENT_COUNT - attachments.length - uploadingCount, 0)
+
+      const uploadable: File[] = []
+      let overflow = false
+      for (const file of picked) {
+        if (file.size > MAX_ATTACHMENT_SIZE) {
+          pushToast({
+            message: t('compose.attachmentTooLarge', { filename: file.name }),
+            tone: 'danger',
+          })
+          continue
+        }
+        if (uploadable.length >= room) {
+          overflow = true
+          continue
+        }
+        uploadable.push(file)
+      }
+      if (overflow) {
+        pushToast({ message: t('compose.tooManyAttachments'), tone: 'danger' })
+      }
+      if (uploadable.length === 0) return
+
+      setUploadingCount((count) => count + uploadable.length)
+      try {
+        const results = await Promise.allSettled(uploadable.map(uploadAttachment))
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            setAttachments((list) => [...list, result.value])
+          } else {
+            pushToast({ message: toMessage(result.reason), tone: 'danger' })
+          }
+        }
+      } finally {
+        setUploadingCount((count) => count - uploadable.length)
+      }
+    },
+    [attachments.length, pushToast, t, uploadingCount],
+  )
+
+  const removeAttachment = useCallback(
+    async (id: number) => {
+      try {
+        await deleteAttachment(id)
+      } catch (error) {
+        // Keep the chip so the failure is visible and the remove can be retried.
+        pushToast({ message: toMessage(error), tone: 'danger' })
+        return
+      }
+      setAttachments((list) => list.filter((attachment) => attachment.id !== id))
+    },
+    [pushToast],
+  )
+
+  // Staged attachments belong to this draft; closing without sending deletes them server-side.
+  // The total-size cap stays on the backend, which answers with a clear 400 at send time.
+  const close = useCallback(() => {
+    for (const attachment of attachments) void deleteAttachment(attachment.id)
+    onClose()
+  }, [attachments, onClose])
+
   const submit = useCallback(() => {
     if (sending) return
+
+    if (uploadingCount > 0) {
+      pushToast({ message: t('compose.attachmentUploading'), tone: 'danger' })
+      return
+    }
 
     const toList = parseAddresses(to)
     const ccList = parseAddresses(cc)
@@ -137,6 +221,9 @@ export function ComposeWindow({
       subject: subject.trim(),
       text,
       ...(html ? { html } : {}),
+      ...(attachments.length > 0
+        ? { attachment_ids: attachments.map((attachment) => attachment.id) }
+        : {}),
     }
 
     // The backend rejects request bodies over 5 MiB. Catch it here so the draft is not lost.
@@ -146,7 +233,7 @@ export function ComposeWindow({
     }
 
     mutation.mutate(payload)
-  }, [bcc, body, cc, mutation, pushToast, sending, subject, t, to])
+  }, [attachments, bcc, body, cc, mutation, pushToast, sending, subject, t, to, uploadingCount])
 
   // Escape backs out one level without discarding; close is the only destructive action.
   useEffect(() => {
@@ -279,7 +366,7 @@ export function ComposeWindow({
             aria-label={t('common.close')}
             title={t('common.close')}
             disabled={sending}
-            onClick={onClose}
+            onClick={close}
           >
             <X size={16} />
           </IconButton>
@@ -418,7 +505,47 @@ export function ComposeWindow({
           </div>
         </div>
 
+        {attachments.length > 0 || uploadingCount > 0 ? (
+          <div className="flex shrink-0 flex-wrap gap-2 border-t border-border px-3 py-2">
+            {attachments.map((attachment) => (
+              <span
+                key={attachment.id}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card py-1 pl-2.5 pr-1 text-[12px] text-muted-foreground"
+              >
+                <span className="truncate">{attachment.filename}</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground/70">
+                  {formatFileSize(attachment.size_bytes)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t('compose.removeAttachment', { filename: attachment.filename })}
+                  className="shrink-0 rounded-full p-0.5 text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground"
+                  onClick={() => void removeAttachment(attachment.id)}
+                >
+                  <X size={13} />
+                </button>
+              </span>
+            ))}
+            {uploadingCount > 0 ? (
+              <span className="inline-flex items-center rounded-full border border-dashed border-border px-2.5 py-1 text-[12px] text-muted-foreground/70">
+                {t('compose.uploading')}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
         <footer className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              void handleFiles(event.target.files)
+              // Reset so picking the same file again fires onChange.
+              event.target.value = ''
+            }}
+          />
           <Button
             variant="primary"
             className="shrink-0 px-5"
@@ -428,9 +555,17 @@ export function ComposeWindow({
           >
             {t('compose.send')}
           </Button>
+          <IconButton
+            aria-label={t('compose.attach')}
+            title={t('compose.attach')}
+            disabled={sending}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Paperclip size={16} />
+          </IconButton>
           <div className="min-w-0 flex-1" />
           <span className="hidden shrink-0 text-[10px] text-muted-foreground sm:inline">
-            {t('compose.markdownHint')}
+            {uploadingCount > 0 ? t('compose.uploading') : t('compose.markdownHint')}
           </span>
         </footer>
       </div>
@@ -453,7 +588,7 @@ export function ComposeWindow({
             aria-label={t('common.close')}
             title={t('common.close')}
             disabled={sending}
-            onClick={onClose}
+            onClick={close}
           >
             <X size={15} />
           </IconButton>

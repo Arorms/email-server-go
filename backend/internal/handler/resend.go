@@ -69,7 +69,7 @@ func (h *ResendHandler) ReceiveWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.svc.HandleReceived(r.Context(), e.Data.EmailID); err != nil {
-		log.Println("handle received %s: %v", e.Data.EmailID, err)
+		log.Printf("handle received %s: %v", e.Data.EmailID, err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

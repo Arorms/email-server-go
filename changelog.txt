@@ -1,3 +1,9 @@
+0.3.6
+
+1. fix seen field for sent email
+
+0.3.5 remove cache path
+
 0.3.4 add go path
 
 0.3.3 add ci script

@@ -1,0 +1,36 @@
+### Upload attachment
+# 201, response body is the created attachment row (id, filename, size_bytes, checksum_sha256, storage_key)
+POST {{base-url}}/api/attachments
+Authorization: Bearer {{access-token}}
+Content-Type: multipart/form-data; boundary=WebAppBoundary
+
+--WebAppBoundary
+Content-Disposition: form-data; name="file"; filename="test-attachment.txt"
+Content-Type: text/plain
+
+< ./files/test-attachment.txt
+--WebAppBoundary--
+
+### Download attachment
+# 200, raw bytes; filename from Content-Disposition must match the upload
+GET {{base-url}}/api/attachments/download/1
+Authorization: Bearer {{access-token}}
+
+### Delete attachment
+# 204; repeat returns 404
+DELETE {{base-url}}/api/attachments/1
+Authorization: Bearer {{access-token}}
+
+### Send email with attachments
+# replace attachment_ids with ids returned by Upload
+POST {{base-url}}/api/messages
+Authorization: Bearer {{access-token}}
+Content-Type: application/json
+
+{
+  "to": ["1272369577@qq.com"],
+  "subject": "Attachment e2e test",
+  "text": "Sent with attachment via JetBrains HTTP Client",
+  "reply_to": "",
+  "attachment_ids": [1]
+}

@@ -6,6 +6,7 @@ import (
 	"backend/internal/handler"
 	"backend/internal/repository"
 	"backend/internal/service"
+	"backend/internal/storage"
 	"context"
 	"flag"
 	"fmt"
@@ -43,14 +44,22 @@ func main() {
 
 	userRepo := repository.NewUserRepository(db)
 	messageRepo := repository.NewMessageRepository(db)
+	attachmentRepo := repository.NewAttachmentRepository(db)
+
+	store, err := storage.NewMinIOStore(cfg.MinIO)
+	if err != nil {
+		log.Fatalf("failed to create minio client: %v", err)
+	}
 
 	userSvc := service.NewUserService(userRepo)
-	messageSvc := service.NewMessageService(messageRepo, userRepo, client)
+	attachmentSvc := service.NewAttachmentService(attachmentRepo, store, int64(cfg.Email.MaxFileSize))
+	messageSvc := service.NewMessageService(messageRepo, userRepo, client, attachmentSvc, cfg.Email)
 
 	messageHandler := handler.NewMessageHandler(messageSvc)
 	resendHandler := handler.NewResendHandler(messageSvc, client, cfg.Resend.WebhookSecret)
 	userHandler := handler.NewUserHandler(userSvc)
 	healthHandler := handler.NewHealthHandler()
+	attachmentHandler := handler.NewAttachmentHandler(attachmentSvc, int64(cfg.Email.MaxFileSize))
 
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
@@ -72,6 +81,7 @@ func main() {
 		r.Use(auth.Middleware(verifier))
 		messageHandler.RegisterRoutes(r)
 		userHandler.RegisterRoutes(r)
+		attachmentHandler.RegisterRoutes(r)
 	})
 
 	log.Printf("Server started on port: %d", cfg.Server.Port)

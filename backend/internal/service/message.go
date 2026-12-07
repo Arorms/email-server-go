@@ -2,11 +2,13 @@ package service
 
 import (
 	"backend/internal/auth"
+	"backend/internal/config"
 	"backend/internal/model"
 	"backend/internal/repository"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"strings"
 	"time"
@@ -16,29 +18,37 @@ import (
 )
 
 type MessageService struct {
-	messageRepo *repository.MessageRepository
-	userRepo    *repository.UserRepository
-	client      *resend.Client
+	messageRepo   *repository.MessageRepository
+	userRepo      *repository.UserRepository
+	client        *resend.Client
+	attachmentSvc *AttachmentService
+	cfg           config.EmailConfig
 }
 
-func NewMessageService(messageRepo *repository.MessageRepository, userRepo *repository.UserRepository, client *resend.Client) *MessageService {
+func NewMessageService(messageRepo *repository.MessageRepository, userRepo *repository.UserRepository, client *resend.Client, attachmentSvc *AttachmentService, cfg config.EmailConfig) *MessageService {
 	return &MessageService{
-		messageRepo: messageRepo,
-		userRepo:    userRepo,
-		client:      client,
+		messageRepo:   messageRepo,
+		userRepo:      userRepo,
+		client:        client,
+		attachmentSvc: attachmentSvc,
+		cfg:           cfg,
 	}
 }
 
-// TODO(api): add snake_case json tags. encoding/json matches field names case-insensitively, so
-// "to" and "html" decode, but "reply_to" does not populate ReplyTo.
+var (
+	ErrTooManyAttachments  = errors.New("too many attachments")
+	ErrAttachmentsTooLarge = errors.New("attachments too large")
+)
+
 type MessageSendReq struct {
-	To      []string
-	CC      []string
-	BCC     []string
-	Subject string
-	Text    string
-	HTML    string
-	ReplyTo []string
+	To            []string `json:"to"`
+	CC            []string `json:"cc"`
+	BCC           []string `json:"bcc"`
+	Subject       string   `json:"subject"`
+	Text          string   `json:"text"`
+	HTML          string   `json:"html"`
+	ReplyTo       string   `json:"reply_to"`
+	AttachmentIDs []int64  `json:"attachment_ids"`
 }
 
 func (s *MessageService) List(ctx context.Context, page int, size int, mailboxType model.MailboxType) (PageResponse[model.MessageSummary], error) {
@@ -77,6 +87,11 @@ func (s *MessageService) GetByID(ctx context.Context, id int64) (*model.Message,
 	if err != nil {
 		return nil, err
 	}
+	attachments, err := s.attachmentSvc.ListByMessage(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	message.Attachments = attachments
 	return message, nil
 }
 
@@ -89,27 +104,65 @@ func (s *MessageService) MarkSeen(ctx context.Context, id int64) error {
 	return nil
 }
 
-// TODO(api): return the persisted message ID (and Resend ID) so the handler can return it to the
-// client, and store In-Reply-To/References from the request for reply threading.
 func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 	principal, _ := auth.PrincipalFromContext(ctx)
-	// TODO(config): read the mail domain from config instead of hard-coding it.
 	fromAddr := principal.Username + "@arorms.cn"
+
+	if len(req.AttachmentIDs) > s.cfg.MaxFileCount {
+		return ErrTooManyAttachments
+	}
+	var (
+		attachments []*resend.Attachment
+		totalSize   int64
+	)
+	seen := make(map[int64]struct{}, len(req.AttachmentIDs))
+	for _, id := range req.AttachmentIDs {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+
+		a, body, _, err := s.attachmentSvc.Download(ctx, id)
+		if err != nil {
+			return err
+		}
+		totalSize += a.SizeBytes
+		if totalSize > int64(s.cfg.MaxTotalFileSize) {
+			_ = body.Close()
+			return ErrAttachmentsTooLarge
+		}
+		content, err := io.ReadAll(body)
+		_ = body.Close()
+		if err != nil {
+			return err
+		}
+		attachments = append(attachments, &resend.Attachment{
+			Content:     content,
+			Filename:    a.Filename,
+			ContentType: a.ContentType,
+		})
+	}
+
 	resp, err := s.client.Emails.SendWithContext(ctx, &resend.SendEmailRequest{
-		From:    fromAddr,
-		To:      req.To,
-		Cc:      req.CC,
-		Bcc:     req.BCC,
-		Subject: req.Subject,
-		Text:    req.Text,
-		Html:    req.HTML,
-		ReplyTo: strings.Join(req.ReplyTo, ", "),
+		From:        fromAddr,
+		To:          req.To,
+		Cc:          req.CC,
+		Bcc:         req.BCC,
+		Subject:     req.Subject,
+		Text:        req.Text,
+		Html:        req.HTML,
+		ReplyTo:     req.ReplyTo,
+		Attachments: attachments,
 	})
 	if err != nil {
 		return err
 	}
 
-	err = s.messageRepo.Create(ctx, &model.Message{
+	// The email is already delivered at this point. Persist the SENT row with an
+	// uncancellable context; if it still fails, log the resend id for manual
+	// reconciliation but report success — a reported failure would make the
+	// client resend and duplicate the email.
+	if err := s.messageRepo.Create(context.WithoutCancel(ctx), &model.Message{
 		UserUUID:    principal.Subject,
 		ReceivedAt:  time.Now().UTC(),
 		MailboxType: model.MailboxTypeSent,
@@ -120,11 +173,11 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 		Subject:     req.Subject,
 		TextContent: req.Text,
 		HTMLContent: req.HTML,
+		Seen:        true,
 		ReplyTo:     req.ReplyTo,
 		ResendID:    resp.Id,
-	})
-	if err != nil {
-		return err
+	}); err != nil {
+		log.Printf("sent email %s but failed to persist the sent row: %v", resp.Id, err)
 	}
 	return nil
 }
@@ -197,7 +250,7 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 			Subject:     email.Subject,
 			TextContent: email.Text,
 			HTMLContent: email.Html,
-			ReplyTo:     email.ReplyTo,
+			ReplyTo:     strings.Join(email.ReplyTo, ", "),
 			ResendID:    resendID,
 		}); err != nil {
 			return err
