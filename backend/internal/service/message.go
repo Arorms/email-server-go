@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -106,7 +107,8 @@ func (s *MessageService) MarkSeen(ctx context.Context, id int64) error {
 
 func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 	principal, _ := auth.PrincipalFromContext(ctx)
-	fromAddr := principal.Username + "@arorms.cn"
+
+	from := (&mail.Address{Name: principal.Name, Address: principal.Username + "@arorms.cn"}).String()
 
 	if len(req.AttachmentIDs) > s.cfg.MaxFileCount {
 		return ErrTooManyAttachments
@@ -144,7 +146,7 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 	}
 
 	resp, err := s.client.Emails.SendWithContext(ctx, &resend.SendEmailRequest{
-		From:        fromAddr,
+		From:        from,
 		To:          req.To,
 		Cc:          req.CC,
 		Bcc:         req.BCC,
@@ -166,7 +168,7 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 		UserUUID:    principal.Subject,
 		ReceivedAt:  time.Now().UTC(),
 		MailboxType: model.MailboxTypeSent,
-		From:        fromAddr,
+		From:        from,
 		To:          req.To,
 		CC:          req.CC,
 		BCC:         req.BCC,

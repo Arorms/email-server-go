@@ -17,12 +17,12 @@ import (
 )
 
 type AttachmentService struct {
-	repo        *repository.AttachmentRepository
+	repo        repository.IAttachmentRepository
 	store       storage.ObjectStorage
 	maxFileSize int64
 }
 
-func NewAttachmentService(repo *repository.AttachmentRepository, store storage.ObjectStorage, maxFileSize int64) *AttachmentService {
+func NewAttachmentService(repo repository.IAttachmentRepository, store storage.ObjectStorage, maxFileSize int64) *AttachmentService {
 	return &AttachmentService{
 		repo:        repo,
 		store:       store,
@@ -113,6 +113,36 @@ func (s *AttachmentService) Delete(ctx context.Context, id int64) error {
 		log.Printf("delete attachment object %s: %v", attachment.StorageKey, err)
 	}
 	return nil
+}
+
+func (s *AttachmentService) List(ctx context.Context, page, size int) (PageResponse[model.Attachment], error) {
+	principal, _ := auth.PrincipalFromContext(ctx)
+
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
+
+	attachments, total, err := s.repo.ListByUser(ctx, principal.Subject, page, size)
+	if err != nil {
+		return PageResponse[model.Attachment]{}, err
+	}
+
+	totalPages := int((total + int64(size) - 1) / int64(size))
+
+	return PageResponse[model.Attachment]{
+		Content:    attachments,
+		Total:      total,
+		Size:       size,
+		Page:       page,
+		TotalPages: totalPages,
+		HasNext:    page < totalPages,
+	}, nil
 }
 
 func (s *AttachmentService) ListByMessage(ctx context.Context, messageID int64) ([]model.Attachment, error) {

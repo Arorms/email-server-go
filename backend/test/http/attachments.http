@@ -11,6 +11,11 @@ Content-Type: text/plain
 < ./files/test-attachment.txt
 --WebAppBoundary--
 
+### List uploaded attachments
+# 200, page envelope (content/total/page/size/totalPages/hasNext); ids can be reused in later sends
+GET {{base-url}}/api/attachments?page=1&size=20
+Authorization: Bearer {{access-token}}
+
 ### Download attachment
 # 200, raw bytes; filename from Content-Disposition must match the upload
 GET {{base-url}}/api/attachments/download/1

@@ -8,9 +8,19 @@ import (
 	"gorm.io/gorm"
 )
 
+type IAttachmentRepository interface {
+	Create(ctx context.Context, attachment *model.Attachment) error
+	GetByID(ctx context.Context, id int64, userUUID uuid.UUID) (*model.Attachment, error)
+	ListByMessageID(ctx context.Context, messageID int64, userUUID uuid.UUID) ([]model.Attachment, error)
+	ListByUser(ctx context.Context, userUUID uuid.UUID, page, size int) ([]model.Attachment, int64, error)
+	Delete(ctx context.Context, id int64, userUUID uuid.UUID) error
+}
+
 type AttachmentRepository struct {
 	db *gorm.DB
 }
+
+var _ IAttachmentRepository = (*AttachmentRepository)(nil)
 
 func NewAttachmentRepository(db *gorm.DB) *AttachmentRepository {
 	return &AttachmentRepository{
@@ -39,6 +49,28 @@ func (r *AttachmentRepository) ListByMessageID(ctx context.Context, messageID in
 		Order("id").
 		Find(&attachments).Error
 	return attachments, err
+}
+
+func (r *AttachmentRepository) ListByUser(ctx context.Context, userUUID uuid.UUID, page, size int) ([]model.Attachment, int64, error) {
+	query := r.db.WithContext(ctx).
+		Model(&model.Attachment{}).
+		Where("user_uuid = ?", userUUID)
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	var attachments []model.Attachment
+	if err := query.
+		Order("created_at DESC, id DESC").
+		Offset((page - 1) * size).
+		Limit(size).
+		Find(&attachments).Error; err != nil {
+		return nil, 0, err
+	}
+
+	return attachments, total, nil
 }
 
 func (r *AttachmentRepository) Delete(ctx context.Context, id int64, userUUID uuid.UUID) error {

@@ -1,4 +1,4 @@
-import { apiClient } from '@arorms/core'
+import { apiClient, type PageResponse } from '@arorms/core'
 
 /** Row returned by `POST /api/attachments` and by message detail's `attachments` array. */
 export interface Attachment {
@@ -21,6 +21,31 @@ export async function uploadAttachment(file: File): Promise<Attachment> {
   form.append('file', file)
   const { data } = await apiClient.post<Attachment>('/attachments', form)
   return data
+}
+
+interface AttachmentPage {
+  content: Attachment[] | null
+  total: number
+  size: number
+  page: number
+  totalPages: number
+  hasNext: boolean
+}
+
+/** One page of the signed-in user's previously uploaded attachments, newest first. */
+export async function fetchAttachmentPage(
+  page: number,
+  size: number,
+): Promise<PageResponse<Attachment>> {
+  const { data } = await apiClient.get<AttachmentPage>('/attachments', {
+    params: { page: page + 1, size },
+  })
+  return {
+    content: data.content ?? [],
+    total: data.total,
+    last: !data.hasNext,
+    size: data.size ?? size,
+  }
 }
 
 export async function deleteAttachment(id: number): Promise<void> {

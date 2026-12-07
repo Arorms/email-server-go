@@ -29,9 +29,25 @@ func NewAttachmentHandler(svc *service.AttachmentService, maxFileSize int64) *At
 }
 
 func (h *AttachmentHandler) RegisterRoutes(r chi.Router) {
+	r.Get("/api/attachments", h.List)
 	r.Post("/api/attachments", h.Upload)
 	r.Get("/api/attachments/download/{id}", h.Download)
 	r.Delete("/api/attachments/{id}", h.Delete)
+}
+
+func (h *AttachmentHandler) List(w http.ResponseWriter, r *http.Request) {
+	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+	size, _ := strconv.Atoi(r.URL.Query().Get("size"))
+
+	resp, err := h.svc.List(r.Context(), page, size)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (h *AttachmentHandler) Upload(w http.ResponseWriter, r *http.Request) {

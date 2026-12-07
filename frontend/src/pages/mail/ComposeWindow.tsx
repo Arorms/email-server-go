@@ -11,12 +11,24 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useMutation } from '@tanstack/react-query'
-import { formatFileSize, toMessage, useT } from '@arorms/core'
-import { Button, cn, IconButton, Segmented, useToast } from '@arorms/ui'
-import { Mail, Maximize2, Minimize2, Minus, Paperclip, X } from 'lucide-react'
+import { formatDateTime, formatFileSize, toMessage, usePagedQuery, useT } from '@arorms/core'
+import {
+  Button,
+  cn,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  LoadingText,
+  Modal,
+  Pagination,
+  Segmented,
+  useToast,
+} from '@arorms/ui'
+import { History, Mail, Maximize2, Minimize2, Minus, Paperclip, X } from 'lucide-react'
 import type { ComposeWindowState } from '../../app/compose'
 import {
   deleteAttachment,
+  fetchAttachmentPage,
   uploadAttachment,
   type Attachment,
 } from '../../api/attachments'
@@ -34,6 +46,15 @@ function parseAddresses(value: string): string[] {
 // pick time so nothing is uploaded that send would refuse.
 const MAX_ATTACHMENT_COUNT = 10
 const MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024
+
+/**
+ * A chip in this draft. `fromLibrary` attachments already exist server-side, so closing or
+ * removing them must only detach them locally; deleting them would remove the user's history.
+ */
+interface DraftAttachment {
+  attachment: Attachment
+  fromLibrary: boolean
+}
 
 function ComposeField({
   label,
@@ -86,7 +107,8 @@ export function ComposeWindow({
   const [bcc, setBcc] = useState('')
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
-  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([])
+  const [libraryOpen, setLibraryOpen] = useState(false)
   const [uploadingCount, setUploadingCount] = useState(0)
   const [toError, setToError] = useState<string | null>(null)
   const [ccBccOpen, setCcBccOpen] = useState(false)
@@ -98,6 +120,13 @@ export function ComposeWindow({
   const previousWindowState = useRef(windowState)
   const previousPreviewMode = useRef(previewMode)
   const toErrorId = useId()
+
+  // Only fetch the user's uploaded files while the picker is open.
+  const library = usePagedQuery({
+    fetchPage: ({ page, size }) => fetchAttachmentPage(page, size),
+    enabled: libraryOpen,
+    pageSize: 10,
+  })
 
   const maximized = windowState === 'maximized'
   const minimized = windowState === 'minimized'
@@ -157,7 +186,7 @@ export function ComposeWindow({
         const results = await Promise.allSettled(uploadable.map(uploadAttachment))
         for (const result of results) {
           if (result.status === 'fulfilled') {
-            setAttachments((list) => [...list, result.value])
+            setAttachments((list) => [...list, { attachment: result.value, fromLibrary: false }])
           } else {
             pushToast({ message: toMessage(result.reason), tone: 'danger' })
           }
@@ -169,24 +198,47 @@ export function ComposeWindow({
     [attachments.length, pushToast, t, uploadingCount],
   )
 
-  const removeAttachment = useCallback(
-    async (id: number) => {
-      try {
-        await deleteAttachment(id)
-      } catch (error) {
-        // Keep the chip so the failure is visible and the remove can be retried.
-        pushToast({ message: toMessage(error), tone: 'danger' })
+  // Attach a file the user uploaded in an earlier draft. The server keeps it until it is
+  // explicitly deleted, so the same id can be sent in any number of messages.
+  const addLibraryAttachment = useCallback(
+    (attachment: Attachment) => {
+      if (attachments.some((item) => item.attachment.id === attachment.id)) return
+      if (attachments.length >= MAX_ATTACHMENT_COUNT) {
+        pushToast({ message: t('compose.tooManyAttachments'), tone: 'danger' })
         return
       }
-      setAttachments((list) => list.filter((attachment) => attachment.id !== id))
+      setAttachments((list) => [...list, { attachment, fromLibrary: true }])
     },
-    [pushToast],
+    [attachments, pushToast, t],
   )
 
-  // Staged attachments belong to this draft; closing without sending deletes them server-side.
-  // The total-size cap stays on the backend, which answers with a clear 400 at send time.
+  const removeAttachment = useCallback(
+    async (id: number) => {
+      const item = attachments.find((entry) => entry.attachment.id === id)
+      if (!item) return
+
+      // Library files are shared history: removing the chip must not delete the file.
+      if (!item.fromLibrary) {
+        try {
+          await deleteAttachment(id)
+        } catch (error) {
+          // Keep the chip so the failure is visible and the remove can be retried.
+          pushToast({ message: toMessage(error), tone: 'danger' })
+          return
+        }
+      }
+      setAttachments((list) => list.filter((entry) => entry.attachment.id !== id))
+    },
+    [attachments, pushToast],
+  )
+
+  // Files uploaded for this draft are discarded on close. Files picked from the library are
+  // shared history, so closing only detaches them. The total-size cap stays on the backend,
+  // which answers with a clear 400 at send time.
   const close = useCallback(() => {
-    for (const attachment of attachments) void deleteAttachment(attachment.id)
+    for (const item of attachments) {
+      if (!item.fromLibrary) void deleteAttachment(item.attachment.id)
+    }
     onClose()
   }, [attachments, onClose])
 
@@ -222,7 +274,7 @@ export function ComposeWindow({
       text,
       ...(html ? { html } : {}),
       ...(attachments.length > 0
-        ? { attachment_ids: attachments.map((attachment) => attachment.id) }
+        ? { attachment_ids: attachments.map((item) => item.attachment.id) }
         : {}),
     }
 
@@ -238,7 +290,8 @@ export function ComposeWindow({
   // Escape backs out one level without discarding; close is the only destructive action.
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape' || sending) return
+      // The library modal owns Escape while it is open.
+      if (event.key !== 'Escape' || sending || libraryOpen) return
       if (maximized) {
         onWindowStateChange('docked')
         return
@@ -247,7 +300,7 @@ export function ComposeWindow({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [maximized, minimized, onWindowStateChange, sending])
+  }, [libraryOpen, maximized, minimized, onWindowStateChange, sending])
 
   // Lock the page only while the compose is modal-like.
   useEffect(() => {
@@ -280,7 +333,8 @@ export function ComposeWindow({
 
   // Simple focus loop while maximized; the docked window leaves the page interactive.
   useEffect(() => {
-    if (!maximized) return
+    // While the library modal is open, Tab belongs to the modal.
+    if (!maximized || libraryOpen) return
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Tab') return
       const panel = panelRef.current
@@ -303,7 +357,7 @@ export function ComposeWindow({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [maximized])
+  }, [libraryOpen, maximized])
 
   const handlePanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
@@ -507,7 +561,7 @@ export function ComposeWindow({
 
         {attachments.length > 0 || uploadingCount > 0 ? (
           <div className="flex shrink-0 flex-wrap gap-2 border-t border-border px-3 py-2">
-            {attachments.map((attachment) => (
+            {attachments.map(({ attachment }) => (
               <span
                 key={attachment.id}
                 className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card py-1 pl-2.5 pr-1 text-[12px] text-muted-foreground"
@@ -563,6 +617,14 @@ export function ComposeWindow({
           >
             <Paperclip size={16} />
           </IconButton>
+          <IconButton
+            aria-label={t('compose.chooseFromLibrary')}
+            title={t('compose.chooseFromLibrary')}
+            disabled={sending}
+            onClick={() => setLibraryOpen(true)}
+          >
+            <History size={16} />
+          </IconButton>
           <div className="min-w-0 flex-1" />
           <span className="hidden shrink-0 text-[10px] text-muted-foreground sm:inline">
             {uploadingCount > 0 ? t('compose.uploading') : t('compose.markdownHint')}
@@ -593,6 +655,60 @@ export function ComposeWindow({
             <X size={15} />
           </IconButton>
         </div>
+      ) : null}
+
+      {libraryOpen ? (
+        <Modal
+          title={t('compose.libraryTitle')}
+          onClose={() => setLibraryOpen(false)}
+          size="lg"
+        >
+          {library.loading && library.items.length === 0 ? (
+            <LoadingText />
+          ) : library.error ? (
+            <ErrorState message={toMessage(library.error)} onRetry={library.reload} />
+          ) : library.items.length === 0 ? (
+            <EmptyState icon={History} title={t('compose.libraryEmpty')} />
+          ) : (
+            <ul className="max-h-[50vh] space-y-1 overflow-y-auto">
+              {library.items.map((item) => {
+                const added = attachments.some((entry) => entry.attachment.id === item.id)
+                return (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      disabled={added}
+                      onClick={() => addLibraryAttachment(item)}
+                      className="flex w-full items-center gap-3 rounded-lg border border-transparent px-3 py-2 text-left transition-colors hover:bg-muted disabled:cursor-default disabled:opacity-60"
+                    >
+                      <Paperclip size={15} className="shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] text-foreground">
+                          {item.filename || t('common.unknown')}
+                        </span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {formatFileSize(item.size_bytes)} · {formatDateTime(item.created_at)}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                        {added ? t('compose.libraryAdded') : t('compose.libraryAdd')}
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {!library.error && library.items.length > 0 ? (
+            <Pagination
+              page={library.page}
+              isLast={library.isLast}
+              onPrevious={library.previousPage}
+              onNext={library.nextPage}
+              summary={t('compose.libraryPage', { page: library.page + 1 })}
+            />
+          ) : null}
+        </Modal>
       ) : null}
     </>
   )

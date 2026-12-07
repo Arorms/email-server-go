@@ -98,7 +98,8 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
         aria-label={label}
         className={cn(
           'flex min-h-0 w-full flex-col border-r border-border bg-card',
-          'md:w-[380px] md:shrink-0 xl:w-[420px]',
+          // Fluid between the two panes: shrinks on narrow desktop widths, caps on wide screens.
+          'md:w-[24%] md:min-w-[280px] md:max-w-[420px] md:shrink-0',
           selectedId !== null && 'hidden md:flex',
         )}
       >
