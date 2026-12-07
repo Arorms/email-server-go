@@ -1,3 +1,5 @@
+0.4.1 fix go dependency proxy
+
 0.4.0 add attachment api
 
 1. fix seen field for sent email

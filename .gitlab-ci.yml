@@ -4,6 +4,7 @@ workflow:
 
 variables:
   GO_BIN:     "/usr/local/go/bin"
+  GOPROXY:    "https://goproxy.cn,direct"
 
 before_script:
   - export PATH="$GO_BIN:$PATH"
@@ -23,7 +24,7 @@ build-deploy:
     - make build
     - sudo systemctl stop email-go.service
     - sudo cp bin/server /opt/arorms/email/
-    - sudo cp etc/email-go.service /etc/systemd/system/email-go.service
+    - sudo cp ../etc/email-go.service /etc/systemd/system/email-go.service
     - sudo systemctl daemon-reload
     - sudo systemctl start email-go.service
     - cd ..
