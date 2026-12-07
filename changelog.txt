@@ -1,4 +1,4 @@
-0.3.6
+0.4.0 add attachment api
 
 1. fix seen field for sent email
 

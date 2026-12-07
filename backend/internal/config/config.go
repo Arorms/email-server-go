@@ -46,12 +46,12 @@ type OIDCConfig struct {
 }
 
 type MinIOConfig struct {
-	Endpoint  string
-	Bucket    string
-	AccessKey string
-	SecretKey string
-	Region    string
-	Secure    bool
+	Endpoint  string `yaml:"endpoint"`
+	Bucket    string `yaml:"bucket"`
+	AccessKey string `yaml:"access_key"`
+	SecretKey string `yaml:"secret_key"`
+	Region    string `yaml:"region"`
+	Secure    bool   `yaml:"secure"`
 }
 
 type EmailConfig struct {
