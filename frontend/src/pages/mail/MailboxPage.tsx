@@ -112,13 +112,17 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
               {t(`mail.descriptions.${mailbox.id}`)}
             </p>
           </div>
-          <IconButton
-            aria-label={t('mail.refresh')}
-            onClick={paged.reload}
-            disabled={paged.loading}
-          >
-            <RefreshCw size={16} className={cn(paged.loading && 'animate-spin')} />
-          </IconButton>
+          {/* Only the inbox can gain mail while the user stays on this page. Sent/drafts/trash/
+              archive are updated by the actions that mutate them, so a manual refresh is noise. */}
+          {mailbox.id === 'inbox' ? (
+            <IconButton
+              aria-label={t('mail.refresh')}
+              onClick={paged.reload}
+              disabled={paged.loading}
+            >
+              <RefreshCw size={16} className={cn(paged.loading && 'animate-spin')} />
+            </IconButton>
+          ) : null}
           <Button
             variant="primary"
             className="shrink-0 px-3 py-1.5 text-[12px]"
@@ -157,7 +161,9 @@ export function MailboxPage({ mailbox }: { mailbox: MailboxDef }) {
                 const address =
                   mailbox.id === 'sent' || mailbox.id === 'drafts'
                     ? message.to || message.label
-                    : message.from || message.label
+                    : message.from_name
+                      ? `${message.from_name} <${message.from_addr}>`
+                      : message.from_addr || message.label
 
                 return (
                   <li key={message.id}>

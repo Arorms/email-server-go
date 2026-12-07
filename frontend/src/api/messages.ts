@@ -10,7 +10,8 @@ export interface MessageSummary {
   received_at: string
   seen: boolean
   label: string
-  from: string
+  from_name: string
+  from_addr: string
   to: string
   subject: string
 }
@@ -33,7 +34,8 @@ export interface MessageDetail {
   mailbox_type: string
   label: string
   resend_id: string
-  from: string
+  from_name: string
+  from_addr: string
   to: string[] | null
   subject: string
   bcc: string[] | null

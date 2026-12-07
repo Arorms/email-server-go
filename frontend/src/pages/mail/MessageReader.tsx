@@ -336,9 +336,13 @@ function MessageBody({
         </h1>
 
         <div className="mt-4 flex items-start gap-3">
-          <Avatar name={initials(message.from)} size="md" />
+          <Avatar name={initials(message.from_name || message.from_addr)} size="md" />
           <dl className="min-w-0 flex-1 space-y-1">
-            <MetaRow label={t('mail.from')}>{message.from || t('common.unknown')}</MetaRow>
+            <MetaRow label={t('mail.from')}>
+              {message.from_name
+                ? `${message.from_name} <${message.from_addr}>`
+                : message.from_addr || t('common.unknown')}
+            </MetaRow>
             {addresses(message.to) ? (
               <MetaRow label={t('mail.to')}>{addresses(message.to)}</MetaRow>
             ) : null}

@@ -108,7 +108,13 @@ func (s *MessageService) MarkSeen(ctx context.Context, id int64) error {
 func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 	principal, _ := auth.PrincipalFromContext(ctx)
 
-	from := (&mail.Address{Name: principal.Name, Address: principal.Username + "@arorms.cn"}).String()
+	fromAddr := principal.Username + "@arorms.cn"
+	fromName := strings.TrimSpace(principal.Name)
+
+	from := fromAddr
+	if fromName != "" {
+		from = (&mail.Address{Name: fromName, Address: fromAddr}).String()
+	}
 
 	if len(req.AttachmentIDs) > s.cfg.MaxFileCount {
 		return ErrTooManyAttachments
@@ -168,7 +174,8 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 		UserUUID:    principal.Subject,
 		ReceivedAt:  time.Now().UTC(),
 		MailboxType: model.MailboxTypeSent,
-		From:        from,
+		FromName:    fromName,
+		FromAddr:    fromAddr,
 		To:          req.To,
 		CC:          req.CC,
 		BCC:         req.BCC,
@@ -195,6 +202,12 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 	email, err := s.client.Emails.Receiving.GetWithContext(ctx, resendID)
 	if err != nil {
 		return fmt.Errorf("failed to get email: %w", err)
+	}
+
+	fromName := ""
+	fromAddr := email.From
+	if addr, err := mail.ParseAddress(email.Headers["from"]); err == nil {
+		fromName, fromAddr = addr.Name, addr.Address
 	}
 
 	// TODO(api): persist attachments and raw MIME/thread headers (In-Reply-To, References) here.
@@ -245,7 +258,8 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 			UserUUID:    userUUID,
 			ReceivedAt:  receivedAt,
 			MailboxType: model.MailboxTypeInbox,
-			From:        email.From,
+			FromName:    fromName,
+			FromAddr:    fromAddr,
 			To:          email.To,
 			CC:          email.Cc,
 			BCC:         bcc,

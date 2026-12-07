@@ -28,7 +28,8 @@ type Message struct {
 	ResendID    string      `gorm:"column:resend_id" json:"resend_id"`
 
 	// Email content
-	From        string         `gorm:"column:from_addr" json:"from"`
+	FromName    string         `gorm:"column:from_name" json:"from_name"`
+	FromAddr    string         `gorm:"column:from_addr" json:"from_addr"`
 	To          pq.StringArray `gorm:"column:to_addrs;type:text[]" json:"to"`
 	Subject     string         `gorm:"column:subject" json:"subject"`
 	BCC         pq.StringArray `gorm:"column:bcc_addrs;type:text[]" json:"bcc"`
@@ -45,7 +46,8 @@ type MessageSummary struct {
 	ReceivedAt time.Time `gorm:"column:received_at" json:"received_at"`
 	Seen       bool      `gorm:"column:seen" json:"seen"`
 	Label      string    `gorm:"column:label" json:"label"`
-	From       string    `gorm:"column:from_addr" json:"from"`
+	FromName   string    `gorm:"column:from_name" json:"from_name"`
+	FromAddr   string    `gorm:"column:from_addr" json:"from_addr"`
 	To         string    `gorm:"column:to_addr" json:"to"`
 	Subject    string    `gorm:"column:subject" json:"subject"`
 }

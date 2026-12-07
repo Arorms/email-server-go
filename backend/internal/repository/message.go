@@ -49,7 +49,7 @@ func (r *MessageRepository) List(ctx context.Context, page int, size int, userUU
 
 	// Get data
 	var summaries []model.MessageSummary
-	if err := query.Select("id", "subject", "from_addr", "array_to_string(to_addrs, ', ') AS to_addr", "label", "received_at", "seen").
+	if err := query.Select("id", "subject", "from_name", "from_addr", "array_to_string(to_addrs, ', ') AS to_addr", "label", "received_at", "seen").
 		Order("received_at DESC").
 		Offset((page - 1) * size).
 		Limit(size).
