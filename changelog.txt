@@ -5,6 +5,11 @@
 3. uniform batch move — delete→trash, archive, restore are one column update
 4. permanent delete, only rows in TRASH match, returns {deleted}
 5. send messages now returns the persisted SENT row (201) instead of an empty 200; 200 `{}` when the row failed to persist
+6. batch move toolbar on the message list (checkbox multi-select, archive/delete/restore)
+7. permanent delete from trash in the UI, single row and multi-select, both behind a confirm dialog
+8. empty trash collects all ids client-side and deletes them in 1000-id batches
+9. reader header gains single-row archive/delete/restore/permanent-delete actions
+10. sending while viewing "sent" appends the returned row directly instead of refetching
 
 0.4.3 parse from header for name and addr
 

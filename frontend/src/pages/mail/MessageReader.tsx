@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { formatDateTime, formatFileSize, initials, toMessage, useT, useTheme } from '@arorms/core'
 import { Avatar, cn, ErrorState, IconButton, LoadingText, useToast } from '@arorms/ui'
 import DOMPurify from 'dompurify'
-import { ArrowLeft, MailOpen, Paperclip } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowLeft, MailOpen, Paperclip, Trash2 } from 'lucide-react'
 import { downloadAttachment, type Attachment } from '../../api/attachments'
 import {
   fetchMessageDetail,
@@ -94,14 +94,27 @@ function hostStyle(plain: boolean, dark: boolean): string {
     :host {
       all: initial;
       display: block;
-      background: ${plain || dark ? 'var(--card)' : '#fff'};
       color: ${plain || dark ? 'var(--card-foreground)' : '#000'};
       contain: content;
       overflow-x: auto;
       color-scheme: ${plain ? 'inherit' : dark ? 'dark' : 'light'};
     }
+    /* The UA gives <body> an 8px margin; mail clients do not, and it would misalign the body with
+       the header's padding. */
+    body {
+      margin: 0;
+    }
+    /* The message never paints a canvas of its own: the body and its direct wrapper (the full-width
+       table/div most senders use) go transparent, so the mail sits on the reader background. Inner
+       surfaces (cards, code boxes, banners) keep their colors — clearing those would break
+       white-on-dark designs. */
+    body,
+    body > * {
+      background-color: transparent !important;
+    }
   `
 }
+
 
 function MessageContent({ html, text }: { html: string; text: string }) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -168,8 +181,8 @@ function MessageContent({ html, text }: { html: string; text: string }) {
       return
     }
 
-    // text/plain is the simplest possible HTML document. UA defaults give serif at 16px with
-    // body margins; pre-wrap preserves the sender's line breaks.
+    // text/plain is the simplest possible HTML document. UA defaults give serif at 16px; pre-wrap
+    // preserves the sender's line breaks.
     shell.textContent = hostStyle(true, false)
     body.style.whiteSpace = 'pre-wrap'
     body.style.overflowWrap = 'anywhere'
@@ -178,6 +191,9 @@ function MessageContent({ html, text }: { html: string; text: string }) {
     root.replaceChildren(body, shell)
   }, [html, text, resolved, systemDark])
 
+  // Spacing and rounding live on the wrapper in MessageBody (outer margin + rounded clip), not on
+  // the host: document styles outrank `:host` declarations, and padding here would inset the
+  // sender's background instead of letting it fill the rounded card.
   return <div ref={hostRef} />
 }
 
@@ -215,12 +231,23 @@ export function MessageReader({
   mailboxLabel,
   onBack,
   onSeen,
+  onArchive,
+  onTrash,
+  onRestore,
+  onDeleteForever,
 }: {
   id: number | null
   mailboxId: MailboxId
   mailboxLabel: string
   onBack: () => void
   onSeen?: (id: number) => void
+  /** Per-message mailbox actions; MailboxPage wires the ones that exist per folder. Each is a
+   * single-row call of the same batch API the list toolbar uses. */
+  onArchive?: (id: number) => void
+  onTrash?: (id: number) => void
+  onRestore?: (id: number) => void
+  /** Permanent delete — guarded by a confirmation dialog on the MailboxPage side. */
+  onDeleteForever?: (id: number) => void
 }) {
   const t = useT()
   const regionRef = useRef<HTMLElement>(null)
@@ -249,6 +276,47 @@ export function MessageReader({
         <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">
           {mailboxLabel}
         </span>
+        {id !== null ? (
+          <div className="flex shrink-0 items-center gap-0.5">
+            {onArchive ? (
+              <IconButton
+                aria-label={t('mail.archiveAction')}
+                title={t('mail.archiveAction')}
+                onClick={() => onArchive(id)}
+              >
+                <Archive size={16} />
+              </IconButton>
+            ) : null}
+            {onRestore ? (
+              <IconButton
+                aria-label={t('mail.restore')}
+                title={t('mail.restore')}
+                onClick={() => onRestore(id)}
+              >
+                <ArchiveRestore size={16} />
+              </IconButton>
+            ) : null}
+            {onTrash ? (
+              <IconButton
+                aria-label={t('mail.moveToTrash')}
+                title={t('mail.moveToTrash')}
+                onClick={() => onTrash(id)}
+              >
+                <Trash2 size={16} />
+              </IconButton>
+            ) : null}
+            {onDeleteForever ? (
+              <IconButton
+                tone="danger"
+                aria-label={t('mail.deleteForever')}
+                title={t('mail.deleteForever')}
+                onClick={() => onDeleteForever(id)}
+              >
+                <Trash2 size={16} />
+              </IconButton>
+            ) : null}
+          </div>
+        ) : null}
       </header>
 
       {id === null ? <ReaderEmpty /> : <MessageBody id={id} mailboxId={mailboxId} onSeen={onSeen} />}
@@ -378,7 +446,9 @@ function MessageBody({
       </div>
 
       {hasContent ? (
-        <div className="w-full border-t border-border">
+        // The body flows in the page like the header above it — same horizontal padding, no card
+        // surface of our own (an HTML mail paints its own background).
+        <div className="w-full border-t border-border px-4 py-4 md:px-6 md:py-5">
           <MessageContent html={message.html_content} text={message.text_content} />
         </div>
       ) : (

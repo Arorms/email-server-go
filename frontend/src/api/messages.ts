@@ -84,8 +84,57 @@ export async function fetchMessageDetail(id: number): Promise<MessageDetail> {
 
 export const messageDetailKey = (id: number) => ['message', id] as const
 
-export async function sendMessage(input: SendMessageInput): Promise<void> {
-  await apiClient.post('/messages', input)
+/**
+ * Sends the message. 201 carries the persisted SENT row (ready to be appended to the sent
+ * list); 200 `{}` means delivered but the row failed to persist, so there is nothing to show.
+ */
+export async function sendMessage(input: SendMessageInput): Promise<MessageDetail | null> {
+  const { data, status } = await apiClient.post('/messages', input)
+  return status === 201 ? (data as MessageDetail) : null
+}
+
+/**
+ * Moves a batch of messages to another mailbox (single = one-element ids). The intent mapping —
+ * delete → trash, archive, restore → inbox — happens here in the caller. Returns how many rows
+ * actually moved; ids owned by someone else or already gone simply do not match.
+ */
+export async function moveMessages(
+  ids: number[],
+  mailboxType: MailboxApiType,
+): Promise<number> {
+  const { data } = await apiClient.patch<{ moved: number }>('/messages/mailbox', {
+    ids,
+    mailbox_type: mailboxType,
+  })
+  return data.moved
+}
+
+/**
+ * Permanently deletes messages, but only rows sitting in TRASH match. Returns how many rows
+ * actually went away, so the caller can reconcile its selection.
+ */
+export async function deleteMessages(ids: number[]): Promise<number> {
+  const { data } = await apiClient.post<{ deleted: number }>('/messages/delete', { ids })
+  return data.deleted
+}
+
+/**
+ * Collects every message id in a mailbox by paging through the list. Used by "empty trash",
+ * which is expressed client-side because the delete endpoint is id-based. `max` caps the walk;
+ * the backend caps one delete batch at 1000, so the caller chunks the result.
+ */
+export async function collectMessageIds(
+  type: MailboxApiType,
+  max = 10_000,
+): Promise<number[]> {
+  const ids: number[] = []
+  const size = 100 // the backend clamps page size to 100 anyway
+  for (let page = 0; ids.length < max; page++) {
+    const result = await fetchMessagePage(type, page, size)
+    ids.push(...(result.content ?? []).map((message) => message.id))
+    if (result.last) break
+  }
+  return ids.slice(0, max)
 }
 
 /** Marks one message as read. The backend scopes this to the signed-in user and returns 204. */

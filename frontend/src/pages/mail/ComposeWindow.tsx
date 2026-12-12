@@ -32,7 +32,7 @@ import {
   uploadAttachment,
   type Attachment,
 } from '../../api/attachments'
-import { sendMessage } from '../../api/messages'
+import { sendMessage, type MessageDetail } from '../../api/messages'
 import { markdownToEmail, markdownToHtml } from '../../lib/markdown'
 
 function parseAddresses(value: string): string[] {
@@ -98,7 +98,8 @@ export function ComposeWindow({
   windowState: ComposeWindowState
   onWindowStateChange: (state: ComposeWindowState) => void
   onClose: () => void
-  onSent: () => void
+  /** Receives the persisted SENT row, or null when the email went out but no row exists. */
+  onSent: (sent: MessageDetail | null) => void
 }) {
   const t = useT()
   const { pushToast } = useToast()
@@ -143,9 +144,9 @@ export function ComposeWindow({
 
   const mutation = useMutation({
     mutationFn: sendMessage,
-    onSuccess: () => {
+    onSuccess: (sent) => {
       pushToast({ message: t('compose.success'), tone: 'success' })
-      onSent()
+      onSent(sent)
     },
     onError: (error) => {
       pushToast({ message: toMessage(error), tone: 'danger' })

@@ -7,17 +7,20 @@ import {
   useState,
   type ReactNode,
 } from 'react'
+import type { MessageDetail } from '../api/messages'
 
 export type ComposeWindowState = 'docked' | 'minimized' | 'maximized'
 
 interface ComposeContextValue {
   open: boolean
   windowState: ComposeWindowState
+  /** Bumped on every successful send; `lastSent` carries that send's persisted row, if any. */
   sentVersion: number
+  lastSent: MessageDetail | null
   openCompose: () => void
   setWindowState: (state: ComposeWindowState) => void
   closeCompose: () => void
-  notifySent: () => void
+  notifySent: (message: MessageDetail | null) => void
 }
 
 const ComposeContext = createContext<ComposeContextValue | null>(null)
@@ -31,6 +34,7 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false)
   const [windowState, setWindowState] = useState<ComposeWindowState>('docked')
   const [sentVersion, setSentVersion] = useState(0)
+  const [lastSent, setLastSent] = useState<MessageDetail | null>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
 
   const restoreFocus = useCallback(() => {
@@ -59,24 +63,29 @@ export function ComposeProvider({ children }: { children: ReactNode }) {
     restoreFocus()
   }, [restoreFocus])
 
-  const notifySent = useCallback(() => {
-    setSentVersion((version) => version + 1)
-    setOpen(false)
-    setWindowState('docked')
-    restoreFocus()
-  }, [restoreFocus])
+  const notifySent = useCallback(
+    (message: MessageDetail | null) => {
+      setSentVersion((version) => version + 1)
+      setLastSent(message)
+      setOpen(false)
+      setWindowState('docked')
+      restoreFocus()
+    },
+    [restoreFocus],
+  )
 
   const value = useMemo<ComposeContextValue>(
     () => ({
       open,
       windowState,
       sentVersion,
+      lastSent,
       openCompose,
       setWindowState,
       closeCompose,
       notifySent,
     }),
-    [open, windowState, sentVersion, openCompose, closeCompose, notifySent],
+    [open, windowState, sentVersion, lastSent, openCompose, closeCompose, notifySent],
   )
 
   return <ComposeContext.Provider value={value}>{children}</ComposeContext.Provider>
