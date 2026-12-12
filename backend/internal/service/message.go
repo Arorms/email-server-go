@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"net/mail"
 	"strings"
 	"time"
@@ -105,7 +106,11 @@ func (s *MessageService) MarkSeen(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
+// Send delivers the email via Resend and persists the SENT row.
+// It returns the persisted row so the client can select or patch it without
+// refetching the mailbox; nil (with nil error) means the email went out but the
+// row could not be persisted — the client falls back to refetching.
+func (s *MessageService) Send(ctx context.Context, req MessageSendReq) (*model.Message, error) {
 	principal, _ := auth.PrincipalFromContext(ctx)
 
 	fromAddr := principal.Username + "@arorms.cn"
@@ -117,32 +122,26 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 	}
 
 	if len(req.AttachmentIDs) > s.cfg.MaxFileCount {
-		return ErrTooManyAttachments
+		return nil, ErrTooManyAttachments
 	}
 	var (
 		attachments []*resend.Attachment
 		totalSize   int64
 	)
-	seen := make(map[int64]struct{}, len(req.AttachmentIDs))
 	for _, id := range req.AttachmentIDs {
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-
 		a, body, _, err := s.attachmentSvc.Download(ctx, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		totalSize += a.SizeBytes
 		if totalSize > int64(s.cfg.MaxTotalFileSize) {
 			_ = body.Close()
-			return ErrAttachmentsTooLarge
+			return nil, ErrAttachmentsTooLarge
 		}
 		content, err := io.ReadAll(body)
 		_ = body.Close()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		attachments = append(attachments, &resend.Attachment{
 			Content:     content,
@@ -163,14 +162,15 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 		Attachments: attachments,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// The email is already delivered at this point. Persist the SENT row with an
 	// uncancellable context; if it still fails, log the resend id for manual
 	// reconciliation but report success — a reported failure would make the
 	// client resend and duplicate the email.
-	if err := s.messageRepo.Create(context.WithoutCancel(ctx), &model.Message{
+	persistCtx := context.WithoutCancel(ctx)
+	sent := &model.Message{
 		UserUUID:    principal.Subject,
 		ReceivedAt:  time.Now().UTC(),
 		MailboxType: model.MailboxTypeSent,
@@ -185,10 +185,40 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 		Seen:        true,
 		ReplyTo:     req.ReplyTo,
 		ResendID:    resp.Id,
-	}); err != nil {
-		log.Printf("sent email %s but failed to persist the sent row: %v", resp.Id, err)
 	}
-	return nil
+	if err := s.messageRepo.Create(persistCtx, sent); err != nil {
+		log.Printf("sent email %s but failed to persist the sent row: %v", resp.Id, err)
+		return nil, nil
+	}
+
+	if sent.ID > 0 && len(req.AttachmentIDs) > 0 {
+		if err := s.attachmentSvc.BindToMessage(persistCtx, sent.ID, req.AttachmentIDs, principal.Subject); err != nil {
+			// Same reconciliation rule as above: the email is out, so log rather than fail.
+			log.Printf("sent email %s but failed to bind %d attachment(s) to the sent row: %v", resp.Id, len(req.AttachmentIDs), err)
+		}
+	}
+	return sent, nil
+}
+
+// Move sets the mailbox of a batch of messages (single = one-element ids).
+// Intent mapping — delete → TRASH, archive → ARCHIVE, restore → INBOX — is the
+// client's job; here it is one uniform column update scoped to the caller.
+func (s *MessageService) Move(ctx context.Context, ids []int64, mailboxType model.MailboxType) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	principal, _ := auth.PrincipalFromContext(ctx)
+	return s.messageRepo.UpdateMailbox(ctx, ids, principal.Subject, mailboxType)
+}
+
+// DeleteFromTrash permanently deletes messages, but only rows sitting in TRASH
+// match. The caller reports the count so the client can reconcile its selection.
+func (s *MessageService) DeleteFromTrash(ctx context.Context, ids []int64) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	principal, _ := auth.PrincipalFromContext(ctx)
+	return s.messageRepo.DeleteFromTrash(ctx, ids, principal.Subject)
 }
 
 // TODO(api): implement draft persistence: create and update DRAFT rows without calling Resend,
@@ -196,6 +226,72 @@ func (s *MessageService) Send(ctx context.Context, req MessageSendReq) error {
 //func (s *MessageService) SaveDraft(req *MessageSendReq) error {
 //
 //}
+
+type receivedFile struct {
+	info FileUploadInfo
+	body []byte
+}
+
+func (s *MessageService) fetchReceivedAttachments(ctx context.Context, email *resend.ReceivedEmail) ([]receivedFile) {
+	if len(email.Attachments) == 0 {
+		return nil
+	}
+
+	limit := int64(s.cfg.MaxFileSize)
+	files := make([]receivedFile, 0, len(email.Attachments))
+	for _, a := range email.Attachments {
+		fetched, err := s.client.Emails.Receiving.GetAttachmentWithContext(ctx, email.Id, a.Id)
+		if err != nil {
+			log.Printf("failed to fetch attachment %s: %v", a.Id, err)
+			continue
+		}
+		body, err := downloadBody(ctx, fetched.DownloadUrl, limit)
+		if err != nil {
+			log.Printf("failed to fetch attachment %s: %v", a.Id, err)
+			continue
+		}
+		files = append(files, receivedFile{
+			info: FileUploadInfo{
+				Filename: a.Filename,
+				ContentType: a.ContentType,
+				SizeBytes: int64(len(body)),
+				ResendEmailID: email.Id,
+				ResendAttachmentID: a.Id,
+				ContentID: a.ContentId,
+			},
+			body: body,
+		})
+	}
+	return files
+}
+
+var downloadHTTPClient = &http.Client{
+	Timeout: 30 * time.Second,
+}
+
+func downloadBody(ctx context.Context, url string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := downloadHTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status: %s", resp.Status)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("file size too big")
+	}
+	return body, nil
+}
 
 func (s *MessageService) HandleReceived(ctx context.Context, resendID string) error {
 
@@ -210,8 +306,6 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 		fromName, fromAddr = addr.Name, addr.Address
 	}
 
-	// TODO(api): persist attachments and raw MIME/thread headers (In-Reply-To, References) here.
-	// The Message model has no attachment or threading fields yet.
 	receivedAt := time.Now().UTC()
 	if t, err := time.Parse(time.RFC3339, email.CreatedAt); err == nil {
 		receivedAt = t
@@ -221,6 +315,10 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 	if totalRecipients == 0 {
 		return nil
 	}
+
+	// Downloaded only after the early return above: no registered recipients
+	// means the bodies would never be ingested.
+	attachments := s.fetchReceivedAttachments(ctx, email)
 
 	seen := make(map[string]struct{}, totalRecipients)
 	bccSet := make(map[string]struct{}, len(email.Bcc))
@@ -254,7 +352,7 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 			bcc = []string{addr}
 		}
 
-		if err := s.messageRepo.Create(ctx, &model.Message{
+		message := &model.Message{
 			UserUUID:    userUUID,
 			ReceivedAt:  receivedAt,
 			MailboxType: model.MailboxTypeInbox,
@@ -268,8 +366,31 @@ func (s *MessageService) HandleReceived(ctx context.Context, resendID string) er
 			HTMLContent: email.Html,
 			ReplyTo:     strings.Join(email.ReplyTo, ", "),
 			ResendID:    resendID,
-		}); err != nil {
+		}
+
+		if err := s.messageRepo.Create(ctx, message); err != nil {
 			return err
+		}
+		// (resend_id, user_uuid) unique + OnConflict{DoNothing}: a retried
+		// webhook skips the insert and leaves ID 0 — the first attempt already
+		// ingested this recipient's attachments.
+		if message.ID == 0 {
+			continue
+		}
+
+		attachmentIDs := make([]int64, 0, len(attachments))
+		for _, att := range attachments {
+			row, err := s.attachmentSvc.Receive(ctx, userUUID, att.info, att.body)
+			if err != nil {
+				log.Printf("received email %s: ingest attachment %q for %s: %v", resendID, att.info.Filename, addr, err)
+				continue
+			}
+			attachmentIDs = append(attachmentIDs, row.ID)
+		}
+		if len(attachmentIDs) > 0 {
+			if err := s.attachmentSvc.BindToMessage(ctx, message.ID, attachmentIDs, userUUID); err != nil {
+				log.Printf("failed to bind to message attachments: %v", err)
+			}
 		}
 	}
 	return nil

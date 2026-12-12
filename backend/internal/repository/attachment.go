@@ -6,6 +6,7 @@ import (
 	"uuid"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type IAttachmentRepository interface {
@@ -13,6 +14,7 @@ type IAttachmentRepository interface {
 	GetByID(ctx context.Context, id int64, userUUID uuid.UUID) (*model.Attachment, error)
 	ListByMessageID(ctx context.Context, messageID int64, userUUID uuid.UUID) ([]model.Attachment, error)
 	ListByUser(ctx context.Context, userUUID uuid.UUID, page, size int) ([]model.Attachment, int64, error)
+	BindToMessage(ctx context.Context, messageID int64, ids []int64, userUUID uuid.UUID) error
 	Delete(ctx context.Context, id int64, userUUID uuid.UUID) error
 }
 
@@ -45,8 +47,11 @@ func (r *AttachmentRepository) GetByID(ctx context.Context, id int64, userUUID u
 func (r *AttachmentRepository) ListByMessageID(ctx context.Context, messageID int64, userUUID uuid.UUID) ([]model.Attachment, error) {
 	var attachments []model.Attachment
 	err := r.db.WithContext(ctx).
-		Where("message_id = ? AND user_uuid = ?", messageID, userUUID).
-		Order("id").
+		Table("message_attachments ma").
+		Select("a.*").
+		Joins("JOIN attachments a ON a.id = ma.attachment_id").
+		Where("ma.message_id = ? AND a.user_uuid = ?", messageID, userUUID).
+		Order("ma.attachment_id").
 		Find(&attachments).Error
 	return attachments, err
 }
@@ -71,6 +76,30 @@ func (r *AttachmentRepository) ListByUser(ctx context.Context, userUUID uuid.UUI
 	}
 
 	return attachments, total, nil
+}
+
+// BindToMessage inserts join rows linking a message to already-uploaded attachments.
+// The user_uuid guard keeps one user from linking another user's files. Bindings are
+// idempotent: re-sending with the same files does not fail on the composite PK.
+func (r *AttachmentRepository) BindToMessage(ctx context.Context, messageID int64, ids []int64, userUUID uuid.UUID) error {
+	var owned []int64
+	if err := r.db.WithContext(ctx).
+		Model(&model.Attachment{}).
+		Where("id IN ? AND user_uuid = ?", ids, userUUID).
+		Pluck("id", &owned).Error; err != nil {
+		return err
+	}
+	if len(owned) == 0 {
+		return nil
+	}
+
+	rows := make([]model.MessageAttachment, 0, len(owned))
+	for _, id := range owned {
+		rows = append(rows, model.MessageAttachment{MessageID: messageID, AttachmentID: id})
+	}
+	return r.db.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&rows).Error
 }
 
 func (r *AttachmentRepository) Delete(ctx context.Context, id int64, userUUID uuid.UUID) error {

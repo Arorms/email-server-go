@@ -34,17 +34,15 @@ func (h *MessageHandler) RegisterRoutes(r chi.Router) {
 	//   POST  /api/messages/draft            create a draft
 	//   PUT   /api/messages/draft/{id}       update a draft (Send only writes SENT today)
 	//   PATCH /api/messages/{id}/seen        body {seen: bool}; current route can only mark read
-	//   DELETE /api/messages/{id}            delete or move to trash
-	//   PATCH /api/messages/{id}/trash       body {trashed: bool}; restore from trash
-	//   PATCH /api/messages/{id}/archive     body {archived: bool}
-	//   PATCH /api/messages/{id}/move        body {mailbox_type} to move between folders
 	//   PATCH /api/messages/{id}/star        optional star state
 	//   PATCH /api/messages/{id}/label       optional custom folder/label
 	//   GET   /api/messages/unread-counts    unread count per mailbox for sidebar badges
 	//   GET   /api/messages/search?q=...     search subject/from/body (P1)
-	// Register literal paths such as /api/messages/search before /api/messages/{type}.
+	// Register literal paths such as /api/messages/mailbox before /api/messages/{type}.
 	r.Get("/api/messages/detail/{id}", h.Detail)
 	r.Patch("/api/messages/mark-seen/{id}", h.MarkSeen)
+	r.Patch("/api/messages/mailbox", h.Move)
+	r.Post("/api/messages/delete", h.Delete)
 	r.Get("/api/messages/{type}", h.List)
 	r.Post("/api/messages", h.Send)
 }
@@ -100,8 +98,6 @@ func (h *MessageHandler) Detail(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(message)
 }
 
-// TODO(api): make read state two-way. Accept {seen: bool} (or add a mark-unread route) so the GUI
-// can mark a message unread; the service/repository currently hard-code seen = true.
 func (h *MessageHandler) MarkSeen(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -115,8 +111,6 @@ func (h *MessageHandler) MarkSeen(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// TODO(api): return the created message (at minimum {"id": ...}) instead of an empty 200 so the
-// client can select or patch the sent row without refetching the whole mailbox.
 func (h *MessageHandler) Send(w http.ResponseWriter, r *http.Request) {
 	var req service.MessageSendReq
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHttpBodyBytes)).Decode(&req); err != nil {
@@ -126,7 +120,7 @@ func (h *MessageHandler) Send(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := h.svc.Send(r.Context(), req)
+	sent, err := h.svc.Send(r.Context(), req)
 	if err != nil {
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
@@ -141,5 +135,84 @@ func (h *MessageHandler) Send(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	if sent == nil {
+		// Delivered, but the SENT row could not be persisted: the client has no
+		// row to select or patch and falls back to refetching the mailbox.
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(struct{}{})
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(sent)
+}
+
+// maxIDBatchSize caps how many messages one batch request may carry.
+const maxIDBatchSize = 1000
+
+// Move handles PATCH /api/messages/mailbox: {ids, mailbox_type}. One uniform
+// column update — the delete→trash / archive / restore intent mapping happens
+// on the client. Returns the number of rows actually moved.
+func (h *MessageHandler) Move(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs         []int64 `json:"ids"`
+		MailboxType string  `json:"mailbox_type"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHttpBodyBytes)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(req.IDs) == 0 {
+		http.Error(w, "ids must not be empty", http.StatusBadRequest)
+		return
+	}
+	if len(req.IDs) > maxIDBatchSize {
+		http.Error(w, "too many ids", http.StatusBadRequest)
+		return
+	}
+	mailboxType, ok := mailboxTypes[req.MailboxType]
+	if !ok {
+		http.Error(w, "Invalid mailbox type", http.StatusBadRequest)
+		return
+	}
+
+	moved, err := h.svc.Move(r.Context(), req.IDs, mailboxType)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]int64{"moved": moved})
+}
+
+// Delete handles POST /api/messages/delete: {ids}. Permanent delete — only rows
+// currently in TRASH match; ids elsewhere are left untouched. The count lets the
+// client reconcile its selection against what actually went away.
+func (h *MessageHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHttpBodyBytes)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(req.IDs) == 0 {
+		http.Error(w, "ids must not be empty", http.StatusBadRequest)
+		return
+	}
+	if len(req.IDs) > maxIDBatchSize {
+		http.Error(w, "too many ids", http.StatusBadRequest)
+		return
+	}
+
+	deleted, err := h.svc.DeleteFromTrash(r.Context(), req.IDs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]int64{"deleted": deleted})
 }

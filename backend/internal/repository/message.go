@@ -86,23 +86,33 @@ func (r *MessageRepository) MarkSeen(ctx context.Context, id int64, userUUID uui
 	return nil
 }
 
-// TODO(api): scope delete by user_uuid before exposing it over HTTP; the primary key alone would
-// let any authenticated user remove another user's row. Also check result.Error before
-// RowsAffected so a database failure is not reported as not-found.
-func (r *MessageRepository) Delete(ctx context.Context, id int64) error {
-	result := r.db.WithContext(ctx).Delete(&model.Message{}, id)
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
+// UpdateMailbox moves a batch of messages to another mailbox. Only rows owned by
+// the user match, so ids from another user's mailbox are silently ignored.
+func (r *MessageRepository) UpdateMailbox(ctx context.Context, ids []int64, userUUID uuid.UUID, mailboxType model.MailboxType) (int64, error) {
+	result := r.db.WithContext(ctx).
+		Model(&model.Message{}).
+		Where("id IN ? AND user_uuid = ?", ids, userUUID).
+		Update("mailbox_type", mailboxType)
 	if result.Error != nil {
-		return result.Error
+		return 0, result.Error
 	}
-	return nil
+	return result.RowsAffected, nil
+}
+
+// DeleteFromTrash permanently deletes messages, but only while they sit in TRASH:
+// the mailbox_type term makes non-trash and concurrent moves simply not match.
+// The count tells the caller how many rows actually went away.
+func (r *MessageRepository) DeleteFromTrash(ctx context.Context, ids []int64, userUUID uuid.UUID) (int64, error) {
+	result := r.db.WithContext(ctx).
+		Where("id IN ? AND user_uuid = ? AND mailbox_type = ?", ids, userUUID, model.MailboxTypeTrash).
+		Delete(&model.Message{})
+	if result.Error != nil {
+		return 0, result.Error
+	}
+	return result.RowsAffected, nil
 }
 
 // TODO(api): add the queries behind the missing handlers:
-//   - SetSeen / UnreadCounts for two-way read state and sidebar badges
-//   - UpdateMailbox (or Trash/Restore/Archive/Move) for moving rows between mailbox types
 //   - SetStarred / SetLabel if the GUI exposes star and folders
 //   - Search for subject/from/body search
 //   - a draft upsert that does not call Resend

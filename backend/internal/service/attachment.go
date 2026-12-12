@@ -5,6 +5,7 @@ import (
 	"backend/internal/model"
 	"backend/internal/repository"
 	"backend/internal/storage"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,10 +31,19 @@ func NewAttachmentService(repo repository.IAttachmentRepository, store storage.O
 	}
 }
 
-func (s *AttachmentService) Upload(ctx context.Context, filename string, contentType string, size int64, body io.ReadSeeker) (*model.Attachment, error) {
-	principal, _ := auth.PrincipalFromContext(ctx)
+type FileUploadInfo struct {
+	Filename           string
+	ContentType        string
+	SizeBytes          int64
+	ResendEmailID      string
+	ResendAttachmentID string
+	ContentID          string
+}
 
-	if size > s.maxFileSize {
+// Put basic file store method for upload and receive
+func (s *AttachmentService) put(ctx context.Context, userUUID uuid.UUID, f FileUploadInfo, body io.ReadSeeker) (*model.Attachment, error) {
+
+	if f.SizeBytes > s.maxFileSize {
 		return nil, fmt.Errorf("file size too big")
 	}
 
@@ -47,6 +57,7 @@ func (s *AttachmentService) Upload(ctx context.Context, filename string, content
 		return nil, err
 	}
 
+	contentType := f.ContentType
 	if mediaType, _, err := mime.ParseMediaType(contentType); err == nil {
 		contentType = mediaType
 	}
@@ -55,20 +66,23 @@ func (s *AttachmentService) Upload(ctx context.Context, filename string, content
 	}
 
 	objectID := uuid.New().String()
-	storageKey := fmt.Sprintf("%s/%s", principal.Subject, objectID)
+	storageKey := fmt.Sprintf("%s/%s", userUUID, objectID)
 
-	if err := s.store.Put(ctx, storageKey, body, size, contentType); err != nil {
+	if err := s.store.Put(ctx, storageKey, body, f.SizeBytes, contentType); err != nil {
 		return nil, err
 	}
 
 	attachment := &model.Attachment{
-		UserUUID:       principal.Subject,
-		Filename:       filename,
-		ContentType:    contentType,
-		SizeBytes:      size,
-		ChecksumSHA256: hex.EncodeToString(hasher.Sum(nil)),
-		StorageKey:     storageKey,
-		CreatedAt:      time.Now().UTC(),
+		UserUUID:           userUUID,
+		Filename:           f.Filename,
+		ContentType:        contentType,
+		SizeBytes:          f.SizeBytes,
+		ChecksumSHA256:     hex.EncodeToString(hasher.Sum(nil)),
+		StorageKey:         storageKey,
+		ResendEmailID:      f.ResendEmailID,
+		ResendAttachmentID: f.ResendAttachmentID,
+		ContentID:          f.ContentID,
+		CreatedAt:          time.Now().UTC(),
 	}
 
 	if err := s.repo.Create(ctx, attachment); err != nil {
@@ -78,6 +92,21 @@ func (s *AttachmentService) Upload(ctx context.Context, filename string, content
 
 	return attachment, nil
 
+}
+
+// Upload attachment and link to message before sending
+func (s *AttachmentService) Upload(ctx context.Context, filename string, contentType string, size int64, body io.ReadSeeker) (*model.Attachment, error) {
+	principal, _ := auth.PrincipalFromContext(ctx)
+	return s.put(ctx, principal.Subject, FileUploadInfo{
+		Filename:    filename,
+		ContentType: contentType,
+		SizeBytes:   size,
+	}, body)
+}
+
+// Receive attachment from resend webhook call
+func (s *AttachmentService) Receive(ctx context.Context, userUUID uuid.UUID, f FileUploadInfo, body []byte) (*model.Attachment, error) {
+	return s.put(ctx, userUUID, f, bytes.NewReader(body))
 }
 
 func (s *AttachmentService) Download(ctx context.Context, id int64) (*model.Attachment, io.ReadCloser, int64, error) {
@@ -150,4 +179,6 @@ func (s *AttachmentService) ListByMessage(ctx context.Context, messageID int64) 
 	return s.repo.ListByMessageID(ctx, messageID, principal.Subject)
 }
 
-//func (s *AttachmentService)
+func (s *AttachmentService) BindToMessage(ctx context.Context, messageID int64, attachmentIDs []int64, userUUID uuid.UUID) error {
+	return s.repo.BindToMessage(ctx, messageID, attachmentIDs, userUUID)
+}

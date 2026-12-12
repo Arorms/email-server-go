@@ -3,10 +3,14 @@ GET {{base-url}}/api/messages/inbox
 Authorization: Bearer {{access-token}}
 
 ### Get detail message
+# 200; attachments array is filled from the message_attachments join table,
+# so a sent mail with attachment_ids lists its files here
 GET {{base-url}}/api/messages/detail/7
 Authorization: Bearer {{access-token}}
 
 ### Send email
+# 201 with the persisted SENT row (client can select it without refetching);
+# 200 `{}` means delivered but the row failed to persist
 POST {{base-url}}/api/messages
 Authorization: Bearer {{access-token}}
 Content-Type: application/json
@@ -17,4 +21,35 @@ Content-Type: application/json
   "subject": "HTTP Client test",
   "text": "Hello from JetBrains HTTP Client",
   "html": "<p>Hello from JetBrains HTTP Client</p>"
+}
+
+### Move messages to trash (batch; delete intent)
+# 200 {"moved": n}; single message = one-element ids
+PATCH {{base-url}}/api/messages/mailbox
+Authorization: Bearer {{access-token}}
+Content-Type: application/json
+
+{
+  "ids": [7, 8],
+  "mailbox_type": "trash"
+}
+
+### Archive / restore — same route, different mailbox_type
+PATCH {{base-url}}/api/messages/mailbox
+Authorization: Bearer {{access-token}}
+Content-Type: application/json
+
+{
+  "ids": [7],
+  "mailbox_type": "archive"
+}
+
+### Permanently delete from trash
+# 200 {"deleted": n}; only rows currently in trash match, ids elsewhere are untouched
+POST {{base-url}}/api/messages/delete
+Authorization: Bearer {{access-token}}
+Content-Type: application/json
+
+{
+  "ids": [7, 8]
 }

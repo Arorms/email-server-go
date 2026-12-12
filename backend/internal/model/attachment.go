@@ -6,9 +6,8 @@ import (
 )
 
 type Attachment struct {
-	ID        int64     `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
-	UserUUID  uuid.UUID `gorm:"column:user_uuid;type:uuid" json:"user_uuid"`
-	MessageID int64     `gorm:"column:message_id" json:"message_id"`
+	ID       int64     `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
+	UserUUID uuid.UUID `gorm:"column:user_uuid;type:uuid" json:"user_uuid"`
 
 	ResendEmailID      string `gorm:"column:resend_email_id" json:"resend_email_id"`
 	ResendAttachmentID string `gorm:"column:resend_attachment_id" json:"resend_attachment_id"`
@@ -22,4 +21,12 @@ type Attachment struct {
 	ContentID string `gorm:"column:content_id" json:"content_id"`
 	//Disposition string
 	CreatedAt time.Time `gorm:"column:created_at" json:"created_at"`
+}
+
+// MessageAttachment links a message to an attachment. Files can be reused across
+// several sends, so the relation is many-to-many, not a column on Attachment.
+type MessageAttachment struct {
+	MessageID    int64     `gorm:"column:message_id;primaryKey" json:"message_id"`
+	AttachmentID int64     `gorm:"column:attachment_id;primaryKey" json:"attachment_id"`
+	CreatedAt    time.Time `gorm:"column:created_at" json:"created_at"`
 }

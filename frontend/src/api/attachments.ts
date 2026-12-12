@@ -4,7 +4,6 @@ import { apiClient, type PageResponse } from '@arorms/core'
 export interface Attachment {
   id: number
   user_uuid: string
-  message_id: number
   resend_email_id: string
   resend_attachment_id: string
   filename: string

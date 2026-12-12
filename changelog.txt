@@ -1,3 +1,11 @@
+0.4.4 handle attachments for sent and received messages
+
+1. add message_attachments join table (many-to-many; files can be reused across sends), drop attachments.message_id
+2. bind attachment_ids to the SENT row after it is persisted, so the message reader finally lists them
+3. uniform batch move — delete→trash, archive, restore are one column update
+4. permanent delete, only rows in TRASH match, returns {deleted}
+5. send messages now returns the persisted SENT row (201) instead of an empty 200; 200 `{}` when the row failed to persist
+
 0.4.3 parse from header for name and addr
 
 0.4.2 add attachment reuse
